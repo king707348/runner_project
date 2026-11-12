@@ -8,6 +8,7 @@ const { AppDataSource } = require('../db/data-source');
 const requestLogger = require('./middlewares/request-logger');
 const notFound = require('./middlewares/not-found');
 const errorHandler = require('./middlewares/error-handler');
+const routeRouter = require('./routes/route.routes');
 
 // Express 應用程式實例（僅建立與設定，監聽由 bin/www.js 負責，方便測試）
 const app = express();
@@ -53,6 +54,10 @@ app.get('/health', async (req, res) => {
     data: {},
   });
 });
+
+// 前台路線推薦 API
+app.use('/api/v1/routes', routeRouter);
+app.use('/routes', routeRouter);
 
 // 輸出 OpenAPI 規格原始 JSON
 app.get('/api-docs.json', (req, res) => {
