@@ -111,8 +111,7 @@ test('未定義的路徑回傳統一格式的 404', async () => {
     assert.equal(response.status, 404)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '找不到路徑 GET /not-exist',
-        code: 'NOT_FOUND'
+        error: { code: 'NOT_FOUND', message: '找不到路徑 GET /not-exist' }
     })
 })
 
@@ -126,6 +125,7 @@ test('JSON 格式錯誤回傳統一格式的 400', async () => {
 
     assert.equal(response.status, 400)
     assert.equal(body.success, false)
+    assert.equal(body.error.code, 'BAD_REQUEST')
 })
 
 // 驗證 request id：未帶入時自動產生；有帶入時沿用

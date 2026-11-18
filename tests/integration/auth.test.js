@@ -58,8 +58,7 @@ test('POST /auth/register returns a validation error when email is missing', asy
     assert.equal(response.status, 400)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: 'email、nickname、password 為必填',
-        code: 'VALIDATION_ERROR',
+        error: { code: 'VALIDATION_ERROR', message: 'email、nickname、password 為必填' },
     })
 })
 
@@ -73,8 +72,7 @@ test('POST /auth/register returns a validation error when nickname is missing', 
     assert.equal(response.status, 400)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: 'email、nickname、password 為必填',
-        code: 'VALIDATION_ERROR',
+        error: { code: 'VALIDATION_ERROR', message: 'email、nickname、password 為必填' },
     })
 })
 
@@ -92,8 +90,7 @@ test('POST /auth/register rejects a password that does not meet the password rul
     assert.equal(response.status, 400)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '密碼需為 8～72 字，且至少包含一個英文字母與一個數字',
-        code: 'INVALID_PASSWORD',
+        error: { code: 'INVALID_PASSWORD', message: '密碼需為 8～72 字，且至少包含一個英文字母與一個數字' },
     })
     assert.equal(emailLookupCount, 0)
     assert.equal(createdUser, undefined)
@@ -113,8 +110,7 @@ test('POST /auth/register rejects an invalid email format', async () => {
     assert.equal(response.status, 400)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: 'Email 格式不正確',
-        code: 'VALIDATION_ERROR',
+        error: { code: 'VALIDATION_ERROR', message: 'Email 格式不正確' },
     })
 })
 
@@ -132,8 +128,7 @@ test('POST /auth/register rejects nicknames longer than 50 characters', async ()
     assert.equal(response.status, 400)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '暱稱最多 50 字',
-        code: 'VALIDATION_ERROR',
+        error: { code: 'VALIDATION_ERROR', message: '暱稱最多 50 字' },
     })
 })
 
@@ -153,8 +148,7 @@ test('POST /auth/register returns a conflict for an existing email', async () =>
     assert.equal(response.status, 409)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '此 Email 已被註冊',
-        code: 'EMAIL_EXISTS',
+        error: { code: 'EMAIL_EXISTS', message: '此 Email 已被註冊' },
     })
     assert.equal(createdUser, undefined)
 })
@@ -170,8 +164,7 @@ test('POST /auth/register rejects Gmail domains before querying for existing acc
         assert.equal(response.status, 400)
         assert.deepEqual(await response.json(), {
             success: false,
-            message: '此為 Gmail 帳號，請使用 Google 登入',
-            code: 'GOOGLE_ACCOUNT',
+            error: { code: 'GOOGLE_ACCOUNT', message: '此為 Gmail 帳號，請使用 Google 登入' },
         })
     }
     assert.equal(emailLookupCount, 0)
@@ -199,8 +192,7 @@ test('POST /auth/register returns a conflict for a concurrent duplicate email', 
     assert.equal(response.status, 409)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '此 Email 已被註冊',
-        code: 'EMAIL_EXISTS',
+        error: { code: 'EMAIL_EXISTS', message: '此 Email 已被註冊' },
     })
 })
 
@@ -247,8 +239,7 @@ test('POST /auth/login returns 401 for non-existent user', async () => {
     assert.equal(response.status, 401)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '帳號或密碼錯誤',
-        code: 'INVALID_CREDENTIALS',
+        error: { code: 'INVALID_CREDENTIALS', message: '帳號或密碼錯誤' },
     })
 })
 
@@ -262,8 +253,7 @@ test('POST /auth/login rejects any Gmail address before checking registered user
     assert.equal(response.status, 401)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '此為 Gmail 帳號，請使用 Google 登入',
-        code: 'GOOGLE_ACCOUNT',
+        error: { code: 'GOOGLE_ACCOUNT', message: '此為 Gmail 帳號，請使用 Google 登入' },
     })
     assert.equal(loginLookupCount, 0)
 })
@@ -289,8 +279,7 @@ test('POST /auth/login returns 401 for an incorrect password', async () => {
     assert.equal(response.status, 401)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '帳號或密碼錯誤',
-        code: 'INVALID_CREDENTIALS',
+        error: { code: 'INVALID_CREDENTIALS', message: '帳號或密碼錯誤' },
     })
 })
 
@@ -316,8 +305,7 @@ test('POST /auth/login rejects Google OAuth users with a recognizable error', as
     assert.equal(response.status, 401)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '此帳號使用 Google 登入，請使用 Google 登入',
-        code: 'GOOGLE_ACCOUNT',
+        error: { code: 'GOOGLE_ACCOUNT', message: '此帳號使用 Google 登入，請使用 Google 登入' },
     })
 })
 
