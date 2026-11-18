@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const swaggerUi = require('swagger-ui-express');
 const openApiSpec = require('./openapi');
+const { buildCorsOptions } = require('./config/cors');
 const authRouter = require('./routes/auth');
 const { AppDataSource } = require('../db/data-source');
 const requestLogger = require('./middlewares/request-logger');
@@ -13,10 +14,8 @@ const app = express();
 
 // 請求紀錄必須最先註冊，才能涵蓋後續所有 middleware 與路由
 app.use(requestLogger);
-app.use(cors({
-  // 允許的來源由環境變數控制，未設定時開放所有來源
-  origin: process.env.CORS_ORIGIN || '*',
-}));
+// 允許的來源由環境變數 CORS_ORIGIN 控制（詳見 config/cors.js）
+app.use(cors(buildCorsOptions()));
 // 解析 JSON request body
 app.use(express.json());
 app.use('/auth', authRouter);

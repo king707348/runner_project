@@ -48,12 +48,11 @@ test('GET /health returns a successful health response', async () => {
     })
 })
 
-test('CORS preflight responds according to the configured origin', async () => {
-    const requestOrigin = 'https://client.example'
-    const configuredOrigin = process.env.CORS_ORIGIN || '*'
-    const expectedOrigin = configuredOrigin === '*'
-        ? '*'
-        : configuredOrigin === requestOrigin ? requestOrigin : null
+test('CORS preflight 回傳明確的來源並允許 credentials', async () => {
+    const { parseAllowedOrigins } = require('../../src/config/cors')
+    const allowed = parseAllowedOrigins(process.env.CORS_ORIGIN)
+    // 用允許清單中的第一個來源（或任意來源）發出預檢請求
+    const requestOrigin = allowed === true ? 'https://client.example' : allowed[0]
     const response = await fetch(`${baseUrl}/health`, {
         method: 'OPTIONS',
         headers: {
@@ -63,7 +62,9 @@ test('CORS preflight responds according to the configured origin', async () => {
     })
 
     assert.equal(response.status, 204)
-    assert.equal(response.headers.get('access-control-allow-origin'), expectedOrigin)
+    // 搭配 credentials 時不可回傳 *，必須是請求的來源
+    assert.equal(response.headers.get('access-control-allow-origin'), requestOrigin)
+    assert.equal(response.headers.get('access-control-allow-credentials'), 'true')
     assert.match(response.headers.get('access-control-allow-methods'), /GET/)
 })
 
