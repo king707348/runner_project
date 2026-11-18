@@ -15,12 +15,17 @@ services:
       JWT_SECRET: ${JWT_SECRET:?請設定 JWT_SECRET}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # 時區（台灣）：log 檔名的小時以此為準，否則會是 UTC
+      TZ: Asia/Taipei
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       # 主機名稱使用 service 名稱 postgres，容器內的 localhost 指向 API 自己
       DATABASE_URL: postgresql://${DB_USER:-pacer_user}:${DB_PASSWORD:-pacer_secret}@postgres:5432/${DB_NAME:-pacer_db}
     ports:
       # 主機埠號可由 .env 的 PORT 決定，預設 3000
       - "${PORT:-3000}:3000"
+    volumes:
+      # 具名 volume：容器重建後 log 檔仍會保留（每小時輪替、保留 7 天）
+      - pacer_api_logs:/app/logs
 
   # 本機開發用 PostgreSQL；帳密與埠號可由 .env 覆寫
   postgres:
@@ -48,4 +53,6 @@ services:
 
 volumes:
   pacer_pg_data:
+    driver: local
+  pacer_api_logs:
     driver: local
