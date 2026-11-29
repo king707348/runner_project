@@ -12,6 +12,19 @@ function isNonEmptyString(value) {
 }
 
 /**
+ * 密碼規則：8～72 字，至少包含一個英文字母與一個數字。
+ * @param {*} value
+ * @returns {boolean}
+ */
+function isValidPassword(value) {
+  return typeof value === 'string'
+    && value.length >= 8
+    && value.length <= 72
+    && /[A-Za-z]/.test(value)
+    && /\d/.test(value);
+}
+
+/**
  * 是否為正整數（接受 "3" 這種數字字串，方便檢查 query string）。
  * @param {*} value
  * @returns {boolean}
@@ -60,6 +73,7 @@ function parsePagination(query = {}, options = {}) {
 
 module.exports = {
   isNonEmptyString,
+  isValidPassword,
   isPositiveInteger,
   isValidDate,
   isUuid,

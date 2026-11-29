@@ -16,6 +16,22 @@ test('isNonEmptyString', () => {
     for (const x of ['', '   ', null, undefined, 123]) assert.equal(v.isNonEmptyString(x), false)
 })
 
+test('isValidPassword', () => {
+    assert.equal(v.isValidPassword('A1234567'), true)
+    assert.equal(v.isValidPassword('A'.repeat(71) + '1'), true)
+    for (const value of [
+        'A123456',
+        'A'.repeat(72) + '1',
+        '12345678',
+        'abcdefgh',
+        '',
+        null,
+        12345678,
+    ]) {
+        assert.equal(v.isValidPassword(value), false)
+    }
+})
+
 test('isPositiveInteger', () => {
     assert.equal(v.isPositiveInteger('3'), true)
     for (const x of ['0', '-1', '1.5', 'abc', '', null]) assert.equal(v.isPositiveInteger(x), false)
