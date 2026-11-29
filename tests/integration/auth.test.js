@@ -28,6 +28,7 @@ beforeEach(() => {
         emailLookupCount += 1
         return existingUser
     }
+    userRepository.findUserByEmailForLogin = async () => existingUser
     userRepository.createUser = async (data) => {
         createdUser = data
         return { id: '2', ...data }
