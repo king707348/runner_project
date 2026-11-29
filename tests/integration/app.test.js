@@ -75,6 +75,21 @@ test('GET /api-docs.json exposes the documented API paths', async () => {
     assert.equal(spec.openapi, '3.0.3')
     assert.ok(spec.paths['/'])
     assert.ok(spec.paths['/health'])
+    assert.deepEqual(spec.paths['/auth/register'].post.requestBody.content['application/json'].schema.required, [
+        'email',
+        'nickname',
+        'password'
+    ])
+    assert.ok(spec.paths['/auth/register'].post.responses[201])
+    assert.deepEqual(
+        Object.keys(spec.paths['/auth/register'].post.responses[201].content['application/json'].schema.properties.data.properties),
+        ['id', 'email', 'nickname']
+    )
+    assert.ok(spec.paths['/auth/register'].post.responses[400].content['application/json'].schema.properties.code.enum.includes('GOOGLE_ACCOUNT'))
+    assert.equal(
+        spec.paths['/auth/register'].post.responses[400].content['application/json'].examples.googleAccount.value.code,
+        'GOOGLE_ACCOUNT'
+    )
 })
 
 test('GET /api-docs serves the Swagger UI', async () => {
