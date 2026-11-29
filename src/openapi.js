@@ -69,7 +69,14 @@ module.exports = {
                                 properties: {
                                     email: { type: 'string', format: 'email', example: 'runner@example.com' },
                                     nickname: { type: 'string', example: 'Runner' },
-                                    password: { type: 'string', format: 'password', example: 'password123' }
+                                    password: {
+                                        type: 'string',
+                                        format: 'password',
+                                        description: 'Must be 8-72 characters and contain at least one English letter and one number.',
+                                        minLength: 8,
+                                        maxLength: 72,
+                                        example: 'password123'
+                                    }
                                 }
                             }
                         }
@@ -87,7 +94,9 @@ module.exports = {
                                         data: {
                                             type: 'object',
                                             properties: {
-                                                message: { type: 'string', example: 'User registered successfully' }
+                                                id: { type: 'string', example: '1' },
+                                                email: { type: 'string', example: 'runner@example.com' },
+                                                nickname: { type: 'string', example: 'Runner' }
                                             }
                                         }
                                     }
@@ -96,14 +105,50 @@ module.exports = {
                         }
                     },
                     400: {
-                        description: 'Missing required fields or email already exists',
+                        description: 'Missing required fields, invalid registration data, or Gmail address',
                         content: {
                             'application/json': {
                                 schema: {
                                     type: 'object',
                                     properties: {
                                         success: { type: 'boolean', example: false },
-                                        message: { type: 'string', example: 'Email already exists' }
+                                        message: { type: 'string', example: 'email、nickname、password 為必填' },
+                                        code: {
+                                            type: 'string',
+                                            enum: ['VALIDATION_ERROR', 'GOOGLE_ACCOUNT', 'INVALID_PASSWORD'],
+                                            example: 'VALIDATION_ERROR'
+                                        }
+                                    }
+                                },
+                                examples: {
+                                    googleAccount: {
+                                        value: {
+                                            success: false,
+                                            message: '此為 Gmail 帳號，請使用 Google 登入',
+                                            code: 'GOOGLE_ACCOUNT'
+                                        }
+                                    },
+                                    invalidPassword: {
+                                        value: {
+                                            success: false,
+                                            message: '密碼需為 8～72 字，且至少包含一個英文字母與一個數字',
+                                            code: 'INVALID_PASSWORD'
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    409: {
+                        description: 'Email is already registered',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: false },
+                                        message: { type: 'string', example: '此 Email 已被註冊' },
+                                        code: { type: 'string', example: 'EMAIL_EXISTS' }
                                     }
                                 }
                             }
