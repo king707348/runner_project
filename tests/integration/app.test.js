@@ -90,6 +90,11 @@ test('GET /api-docs.json exposes the documented API paths', async () => {
         spec.paths['/auth/register'].post.responses[400].content['application/json'].examples.googleAccount.value.code,
         'GOOGLE_ACCOUNT'
     )
+    assert.ok(spec.paths['/auth/login'].post.responses[401].content['application/json'].schema.properties.code.enum.includes('GOOGLE_ACCOUNT'))
+    assert.equal(
+        spec.paths['/auth/login'].post.responses[401].content['application/json'].examples.googleAccount.value.code,
+        'GOOGLE_ACCOUNT'
+    )
 })
 
 test('GET /api-docs serves the Swagger UI', async () => {

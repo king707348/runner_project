@@ -1,6 +1,11 @@
 // 伺服器啟動入口：先載入 .env，再初始化資料庫並開始監聽
 require('dotenv').config();
 
+if (!process.env.JWT_SECRET) {
+  process.stderr.write('缺少環境變數 JWT_SECRET，請在 .env 中設定\n');
+  process.exit(1);
+}
+
 const app = require('../src/app');
 const logger = require('../src/utils/logger');
 const { initializeDatabase, closeDatabase } = require('../db/data-source');

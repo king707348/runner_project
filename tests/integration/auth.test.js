@@ -10,6 +10,7 @@ let baseUrl
 let existingUser = null
 let createdUser
 let emailLookupCount
+let loginLookupCount
 
 before(async () => {
     server = app.listen(0, '127.0.0.1')
@@ -24,11 +25,15 @@ beforeEach(() => {
     existingUser = null
     createdUser = undefined
     emailLookupCount = 0
+    loginLookupCount = 0
     userRepository.findUserByEmail = async () => {
         emailLookupCount += 1
         return existingUser
     }
-    userRepository.findUserByEmailForLogin = async () => existingUser
+    userRepository.findUserByEmailForLogin = async () => {
+        loginLookupCount += 1
+        return existingUser
+    }
     userRepository.createUser = async (data) => {
         createdUser = data
         return { id: '2', ...data }
@@ -243,7 +248,24 @@ test('POST /auth/login returns 401 for non-existent user', async () => {
     assert.deepEqual(await response.json(), {
         success: false,
         message: '帳號或密碼錯誤',
+        code: 'INVALID_CREDENTIALS',
     })
+})
+
+test('POST /auth/login rejects any Gmail address before checking registered users', async () => {
+    const response = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'nobody@gmail.com', password: 'password123' }),
+    })
+
+    assert.equal(response.status, 401)
+    assert.deepEqual(await response.json(), {
+        success: false,
+        message: '此為 Gmail 帳號，請使用 Google 登入',
+        code: 'GOOGLE_ACCOUNT',
+    })
+    assert.equal(loginLookupCount, 0)
 })
 
 // 密碼錯誤 回傳401
@@ -268,6 +290,7 @@ test('POST /auth/login returns 401 for an incorrect password', async () => {
     assert.deepEqual(await response.json(), {
         success: false,
         message: '帳號或密碼錯誤',
+        code: 'INVALID_CREDENTIALS',
     })
 })
 
@@ -294,15 +317,17 @@ test('POST /auth/login rejects Google OAuth users with a recognizable error', as
     assert.deepEqual(await response.json(), {
         success: false,
         message: '此帳號使用 Google 登入，請使用 Google 登入',
-        code: 'GOOGLE_OAUTH_REQUIRED',
+        code: 'GOOGLE_ACCOUNT',
     })
 })
 
 // 登入成功 回傳token
 test('POST /auth/login returns a JWT for a valid user', async () => {
     const originalSecret = process.env.JWT_SECRET
+    const originalExpiresIn = process.env.JWT_EXPIRES_IN
     const secret = 'test-jwt-secret'
     process.env.JWT_SECRET = secret
+    process.env.JWT_EXPIRES_IN = '7d'
 
     try {
         existingUser = {
@@ -310,6 +335,7 @@ test('POST /auth/login returns a JWT for a valid user', async () => {
             email: 'runner@example.com',
             nickname: 'Runner',
             role: 'USER',
+            tokenVersion: 1,
             hasOauth: false,
             mustChangePassword: true,
             createdAt: '2026-11-26T08:00:00.000Z',
@@ -343,11 +369,18 @@ test('POST /auth/login returns a JWT for a valid user', async () => {
         assert.equal(payload.id, '42')
         assert.equal(payload.email, 'runner@example.com')
         assert.equal(payload.role, 'USER')
+        assert.equal(payload.tokenVersion, 1)
+        assert.equal(typeof payload.exp, 'number')
     } finally {
         if (originalSecret === undefined) {
             delete process.env.JWT_SECRET
         } else {
             process.env.JWT_SECRET = originalSecret
+        }
+        if (originalExpiresIn === undefined) {
+            delete process.env.JWT_EXPIRES_IN
+        } else {
+            process.env.JWT_EXPIRES_IN = originalExpiresIn
         }
     }
 })

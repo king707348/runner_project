@@ -222,8 +222,28 @@ module.exports = {
                                     type: 'object',
                                     properties: {
                                         success: { type: 'boolean', example: false },
-                                        message: { type: 'string', example: '此帳號使用 Google 登入，請使用 Google 登入' },
-                                        code: { type: 'string', example: 'GOOGLE_OAUTH_REQUIRED' }
+                                        message: { type: 'string', example: '帳號或密碼錯誤' },
+                                        code: {
+                                            type: 'string',
+                                            enum: ['INVALID_CREDENTIALS', 'GOOGLE_ACCOUNT'],
+                                            example: 'INVALID_CREDENTIALS'
+                                        }
+                                    }
+                                },
+                                examples: {
+                                    invalidCredentials: {
+                                        value: {
+                                            success: false,
+                                            message: '帳號或密碼錯誤',
+                                            code: 'INVALID_CREDENTIALS'
+                                        }
+                                    },
+                                    googleAccount: {
+                                        value: {
+                                            success: false,
+                                            message: '此為 Gmail 帳號，請使用 Google 登入',
+                                            code: 'GOOGLE_ACCOUNT'
+                                        }
                                     }
                                 }
                             }
