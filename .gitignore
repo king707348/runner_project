@@ -2,3 +2,4 @@ node_modules/
 .env
 logs/*
 tmp/
+src/test_read_s3_img.js
