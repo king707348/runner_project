@@ -129,6 +129,23 @@ test('JSON 格式錯誤回傳統一格式的 400', async () => {
     assert.equal(body.error.code, 'BAD_REQUEST')
 })
 
+test('未帶 token 呼叫需登入的 API 回傳 401', async () => {
+    const response = await fetch(`${baseUrl}/api/v1/me`)
+    const body = await response.json()
+
+    assert.equal(response.status, 401)
+    assert.equal(body.error.code, 'UNAUTHORIZED')
+})
+
+test('token 格式錯誤回傳 401', async () => {
+    const response = await fetch(`${baseUrl}/api/v1/me`, {
+        headers: { Authorization: 'Bearer not-a-jwt' }
+    })
+
+    assert.equal(response.status, 401)
+    assert.equal((await response.json()).error.code, 'UNAUTHORIZED')
+})
+
 // 驗證 request id：未帶入時自動產生；有帶入時沿用
 test('回應帶有 X-Request-Id，且會沿用請求帶入的 id', async () => {
     const generated = await fetch(`${baseUrl}/`)
