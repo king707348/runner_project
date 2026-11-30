@@ -20,11 +20,24 @@ function normalizeCounty(raw) {
   return trimmed.slice(0, 30);
 }
 
+function extractIsoDate(rawStr) {
+  if (!rawStr) return null;
+  const match = String(rawStr).match(/(\d{4})[/-](\d{1,2})[/-](\d{1,2})/);
+  if (!match) return null;
+  return `${match[1]}-${String(match[2]).padStart(2, '0')}-${String(match[3]).padStart(2, '0')}`;
+}
+
 function parseDistanceKm(rawStr) {
   if (!rawStr) return null;
-  const match = rawStr.match(/(\d+(?:\.\d+)?)\s*(?:k|km|公里)?/i);
-  if (match) {
-    return parseFloat(match[1]);
+  const kmMatch = rawStr.match(/(\d+(?:\.\d+)?)\s*(?:km|k|公里)/i);
+  if (kmMatch) {
+    const val = parseFloat(kmMatch[1]);
+    return val > 0 && val <= 500 ? val : null;
+  }
+  const mMatch = rawStr.match(/(\d+(?:\.\d+)?)\s*(?:公尺|m(?![a-z]))/i);
+  if (mMatch) {
+    const val = parseFloat(mMatch[1]) / 1000;
+    return val > 0 && val <= 500 ? Number(val.toFixed(2)) : null;
   }
   return null;
 }
@@ -103,26 +116,32 @@ function parseCompetitionDetailHtml(html, basicInfo = {}) {
   const regLinkMatch = html.match(/<a[^>]*href=["']([^"']+)["'][^>]*class=["']comma-item["'][^>]*>([^<]*)<\/a>/i);
   const registrationUrl = regLinkMatch ? regLinkMatch[1].trim() : (basicInfo.url || 'https://running.biji.co');
 
-  // Dates
-  const eventDate = fields['活動日期'] ? fields['活動日期'].replace(/\//g, '-') : (basicInfo.eventDate || new Date().toISOString().slice(0, 10));
+  // Dates (擷取首個合法日期，避免跨日區間造成 PostgreSQL date 欄位報錯)
+  const eventDate = extractIsoDate(fields['活動日期'])
+    || extractIsoDate(basicInfo.eventDate)
+    || new Date().toISOString().slice(0, 10);
 
   // Registration start and end
   let registrationStart = null;
   let registrationEnd;
-  const regDateMatch = (fields['其他時程'] || '').match(/(\d{4}\/\d{2}\/\d{2})[^\d]*~[^\d]*(\d{4}\/\d{2}\/\d{2})/);
+  const regDateMatch = (fields['其他時程'] || '').match(/(\d{4}\/\d{1,2}\/\d{1,2})[^\d]*~[^\d]*(\d{4}\/\d{1,2}\/\d{1,2})/);
   if (regDateMatch) {
-    registrationStart = regDateMatch[1].replace(/\//g, '-');
-    registrationEnd = regDateMatch[2].replace(/\//g, '-');
+    registrationStart = extractIsoDate(regDateMatch[1]);
+    registrationEnd = extractIsoDate(regDateMatch[2]) || eventDate;
   } else {
-    // fallback registration end to eventDate
     registrationEnd = eventDate;
   }
 
-  // Fee & Start time
+  // Fee & Start time (支援千分位逗號，例如 1,200元)
   let feeNtd = null;
   if (fields['費用']) {
-    const feeMatch = fields['費用'].match(/(\d+)\s*元/);
-    if (feeMatch) feeNtd = parseInt(feeMatch[1], 10);
+    const feeMatch = fields['費用'].match(/([\d,]+)\s*元/);
+    if (feeMatch) {
+      const parsedFee = parseInt(feeMatch[1].replace(/,/g, ''), 10);
+      if (!Number.isNaN(parsedFee) && parsedFee >= 0) {
+        feeNtd = parsedFee;
+      }
+    }
   }
 
   let startTime = null;
@@ -147,13 +166,17 @@ function parseCompetitionDetailHtml(html, basicInfo = {}) {
     else distanceKm = 10.0;
   }
 
+  const cleanedVenue = fields['地點'] ? fields['地點'].replace(/查看地圖/g, '').trim() : '';
+  const cleanedOrganizer = fields['主辦單位'] ? fields['主辦單位'].trim() : '';
+  const sourceUrl = (basicInfo.url || 'https://running.biji.co').slice(0, 500);
+
   return {
-    name: basicInfo.name || fields['賽事名稱'] || '運動筆記精選賽事',
+    name: (basicInfo.name || fields['賽事名稱'] || '運動筆記精選賽事').trim().slice(0, 150),
     category,
     county: basicInfo.county || normalizeCounty(fields['地點']),
     district: null,
-    venue: fields['地點'] ? fields['地點'].replace(/查看地圖/g, '').trim().slice(0, 150) : (basicInfo.place || '台灣各地'),
-    organizer: fields['主辦單位'] ? fields['主辦單位'].slice(0, 150) : '主辦單位公告',
+    venue: (cleanedVenue || basicInfo.place || '台灣各地').slice(0, 150),
+    organizer: (cleanedOrganizer || '主辦單位公告').slice(0, 150),
     eventDate,
     registrationStart,
     registrationEnd,
@@ -167,13 +190,14 @@ function parseCompetitionDetailHtml(html, basicInfo = {}) {
     status: 'PENDING', // 嚴格規定：新匯入資料一律未審核 (PENDING)
     source: 'MANUAL_CRAWL',
     sourceName: '運動筆記',
-    sourceUrl: basicInfo.url || 'https://running.biji.co',
+    sourceUrl,
     fingerprint: computeFingerprint('運動筆記', basicInfo.url || basicInfo.name),
   };
 }
 
 module.exports = {
   computeFingerprint,
+  extractIsoDate,
   normalizeCounty,
   parseDistanceKm,
   determineCategory,

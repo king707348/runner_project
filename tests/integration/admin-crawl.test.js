@@ -5,6 +5,7 @@ const app = require('../../src/app');
 const {
   parseCompetitionListHtml,
   parseCompetitionDetailHtml,
+  parseDistanceKm,
   determineCategory,
 } = require('../../src/services/events/bijiEventParser');
 const { EventCrawlerService, eventCrawlerService } = require('../../src/services/events/eventCrawler.service');
@@ -120,6 +121,36 @@ test('Parser: parses detail HTML and forces status to PENDING', () => {
   assert.equal(parsed.status, 'PENDING');
   assert.equal(parsed.source, 'MANUAL_CRAWL');
   assert.ok(parsed.fingerprint);
+});
+
+test('Parser: handles edge cases (multi-day date, comma fee, year-like division, long strings)', () => {
+  assert.equal(parseDistanceKm('2026 親子組'), null);
+  assert.equal(parseDistanceKm('500公尺'), 0.5);
+  assert.equal(parseDistanceKm('21.1KM'), 21.1);
+
+  const edgeHtml = `
+    <div class="data-title">活動日期</div><div class="data-content">2026/12/5 ~ 2026/12/6</div>
+    <div class="data-title">費用</div><div class="data-content">1,250元</div>
+    <div class="data-title">地點</div><div class="data-content">查看地圖</div>
+    <div class="data-title">主辦單位</div><div class="data-content">   </div>
+  `;
+  const longName = '超長賽事名稱'.repeat(40);
+  const longUrl = `https://running.biji.co/index.php?q=competition&subtitle=${'a'.repeat(600)}`;
+
+  const parsed = parseCompetitionDetailHtml(edgeHtml, {
+    name: longName,
+    url: longUrl,
+    county: '臺北市',
+    divisions: ['2026 親子組'],
+  });
+
+  assert.equal(parsed.eventDate, '2026-12-05');
+  assert.equal(parsed.feeNtd, 1250);
+  assert.equal(parsed.distanceKm, 10);
+  assert.equal(parsed.venue, '台灣各地');
+  assert.equal(parsed.organizer, '主辦單位公告');
+  assert.equal(parsed.name.length, 150);
+  assert.equal(parsed.sourceUrl.length, 500);
 });
 
 test('EventCrawlerService: uploads cover image to S3, inserts PENDING events, and skips duplicates', async () => {
