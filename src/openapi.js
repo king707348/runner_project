@@ -194,14 +194,14 @@ module.exports = {
                                                 token: { type: 'string', example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...' },
                                                 user: {
                                                     type: 'object',
-                                                    required: ['nickname', 'email', 'role', 'has_oauth', 'must_change_password', 'created_at'],
+                                                    required: ['nickname', 'email', 'role', 'hasOauth', 'mustChangePassword', 'createdAt'],
                                                     properties: {
                                                         nickname: { type: 'string', example: 'Runner' },
                                                         email: { type: 'string', format: 'email', example: 'runner@example.com' },
                                                         role: { type: 'string', enum: ['USER', 'ADMIN'], example: 'USER' },
-                                                        has_oauth: { type: 'boolean', example: false },
-                                                        must_change_password: { type: 'boolean', example: false },
-                                                        created_at: { type: 'string', format: 'date-time', example: '2026-11-26T08:00:00.000Z' }
+                                                        hasOauth: { type: 'boolean', example: false },
+                                                        mustChangePassword: { type: 'boolean', example: false },
+                                                        createdAt: { type: 'string', format: 'date-time', example: '2026-11-26T08:00:00.000Z' }
                                                     }
                                                 }
                                             }

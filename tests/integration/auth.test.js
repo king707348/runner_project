@@ -360,9 +360,9 @@ test('POST /auth/login returns a JWT for a valid user', async () => {
             nickname: 'Runner',
             email: 'runner@example.com',
             role: 'USER',
-            has_oauth: false,
-            must_change_password: true,
-            created_at: '2026-11-26T08:00:00.000Z',
+            hasOauth: false,
+            mustChangePassword: true,
+            createdAt: '2026-11-26T08:00:00.000Z',
         })
 
         const payload = jwt.verify(body.data.token, secret)

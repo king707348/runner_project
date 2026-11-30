@@ -78,9 +78,9 @@ async function login({ email, password }) {
             nickname: user.nickname,
             email: user.email,
             role: user.role,
-            has_oauth: user.hasOauth,
-            must_change_password: user.mustChangePassword,
-            created_at: user.createdAt,
+            hasOauth: user.hasOauth,
+            mustChangePassword: user.mustChangePassword,
+            createdAt: user.createdAt,
         },
     }
 }
