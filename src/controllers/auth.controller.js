@@ -36,4 +36,19 @@ async function register(req, res) {
     }, 201)
 }
 
-module.exports = { register }
+async function login(req, res) {
+    const { email, password } = req.body || {}
+
+    if (!isNonEmptyString(email) || !isNonEmptyString(password)) {
+        throw new AppError('email、password 為必填', 400, 'VALIDATION_ERROR')
+    }
+
+    const result = await authService.login({
+        email: email.trim().toLowerCase(),
+        password,
+    })
+
+    return success(res, result)
+}
+
+module.exports = { register, login }

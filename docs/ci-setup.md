@@ -41,6 +41,7 @@ flowchart LR
 
 - `needs: lint-test`：Lint / Test 通過後才會執行，節省資源。
 - 使用 `docker-compose.yml` 同時啟動 **API（`api`）** 與 **PostgreSQL（`postgres`）**，驗證兩者能一起運作。
+- CI 每次執行時會產生一次性的 `JWT_SECRET`，只供 smoke test 使用；正式環境需自行設定安全的密鑰。
 - 不推送映像檔，執行完畢後會清理環境。
 
 | 步驟 | 指令 | 說明 |
@@ -52,7 +53,7 @@ flowchart LR
 | 失敗輸出 log | `docker compose logs`（僅失敗時） | 方便從 CI 頁面直接看原因 |
 | 清理 | `docker compose down -v`（一律執行） | 移除容器、網路與 volume |
 
-> CI 沒有 `.env`，因此會採用 `docker-compose.yml` 內的預設值（帳密、DB 名稱、API 對外埠號 3000）。
+> CI 沒有 `.env`，因此會採用 `docker-compose.yml` 內的預設值（帳密、DB 名稱、API 對外埠號 3000）；`JWT_SECRET` 由 workflow 臨時產生。
 
 ## 4. 本機如何重現 CI
 
@@ -83,6 +84,8 @@ curl --fail http://localhost:3000/health   # 若 .env 有設定 PORT，請改用
 重點設定：
 
 - `api` 的 `DATABASE_URL` 主機名稱必須是 `postgres`（service 名稱），容器內的 `localhost` 指向 API 自己。
+- API 啟動需要設定 `JWT_SECRET`；請在本機 `.env` 設定，或透過環境變數傳入 Docker Compose。可用 `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` 產生隨機密鑰。
+- JWT 有效時間可由 `JWT_EXPIRES_IN` 調整（例如 `1h`、`7d`），預設為 `7d`。
 - `.dockerignore` 排除了 `.env`，環境變數一律由 compose 的 `environment` 傳入。
 - 容器內 API 固定監聽 3000，主機對外埠號由 `${PORT:-3000}` 決定。
 

@@ -159,6 +159,101 @@ module.exports = {
                     }
                 }
             }
+        },
+        '/auth/login': {
+            post: {
+                summary: 'Log in with email and password',
+                requestBody: {
+                    required: true,
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                required: ['email', 'password'],
+                                properties: {
+                                    email: { type: 'string', format: 'email', example: 'runner@example.com' },
+                                    password: { type: 'string', format: 'password', example: 'password123' }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    200: {
+                        description: 'Login successful',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: true },
+                                        data: {
+                                            type: 'object',
+                                            properties: {
+                                                message: { type: 'string', example: 'Login successful' },
+                                                token: { type: 'string', example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...' },
+                                                user: {
+                                                    type: 'object',
+                                                    required: ['nickname', 'email', 'role', 'hasOauth', 'mustChangePassword', 'createdAt'],
+                                                    properties: {
+                                                        nickname: { type: 'string', example: 'Runner' },
+                                                        email: { type: 'string', format: 'email', example: 'runner@example.com' },
+                                                        role: { type: 'string', enum: ['USER', 'ADMIN'], example: 'USER' },
+                                                        hasOauth: { type: 'boolean', example: false },
+                                                        mustChangePassword: { type: 'boolean', example: false },
+                                                        createdAt: { type: 'string', format: 'date-time', example: '2026-11-26T08:00:00.000Z' }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    400: {
+                        description: 'Email or password is missing'
+                    },
+                    401: {
+                        description: 'Invalid credentials or Google OAuth account',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: false },
+                                        message: { type: 'string', example: '帳號或密碼錯誤' },
+                                        code: {
+                                            type: 'string',
+                                            enum: ['INVALID_CREDENTIALS', 'GOOGLE_ACCOUNT'],
+                                            example: 'INVALID_CREDENTIALS'
+                                        }
+                                    }
+                                },
+                                examples: {
+                                    invalidCredentials: {
+                                        value: {
+                                            success: false,
+                                            message: '帳號或密碼錯誤',
+                                            code: 'INVALID_CREDENTIALS'
+                                        }
+                                    },
+                                    googleAccount: {
+                                        value: {
+                                            success: false,
+                                            message: '此為 Gmail 帳號，請使用 Google 登入',
+                                            code: 'GOOGLE_ACCOUNT'
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    500: {
+                        description: 'Internal server error'
+                    }
+                }
+            }
         }
     }
 }

@@ -12,6 +12,8 @@ services:
       NODE_ENV: production
       # 容器內固定使用 3000，與 Dockerfile 的 EXPOSE 一致
       PORT: 3000
+      JWT_SECRET: ${JWT_SECRET:?請設定 JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       # 主機名稱使用 service 名稱 postgres，容器內的 localhost 指向 API 自己

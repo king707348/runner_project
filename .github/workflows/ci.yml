@@ -26,6 +26,8 @@ jobs:
     needs: lint-test
     steps:
       - uses: actions/checkout@v4
+      - name: 設定本次測試用 JWT 密鑰
+        run: echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: 驗證 compose 設定語法
         run: docker compose config -q
       - name: 建置並啟動 API 與 PostgreSQL
