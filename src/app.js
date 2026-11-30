@@ -4,6 +4,7 @@ const swaggerUi = require('swagger-ui-express');
 const openApiSpec = require('./openapi');
 const { buildCorsOptions } = require('./config/cors');
 const authRouter = require('./routes/auth');
+const apiRouter = require('./routes');
 const { AppDataSource } = require('../db/data-source');
 const requestLogger = require('./middlewares/request-logger');
 const notFound = require('./middlewares/not-found');
@@ -57,7 +58,13 @@ app.get('/api-docs.json', (req, res) => {
 });
 
 // Swagger UI 互動式 API 文件
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec, {
+  // 重新整理頁面後保留 Authorize 填入的 token，不必每次重貼
+  swaggerOptions: { persistAuthorization: true },
+}));
+
+// 業務 API 統一掛在 /api/v1（對應前端 VITE_API_BASE_URL）
+app.use('/api/v1', apiRouter);
 
 // 404 與全域錯誤處理必須放在所有路由之後
 app.use(notFound);
