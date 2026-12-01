@@ -2,7 +2,9 @@ const assert = require('node:assert/strict')
 const { test, beforeEach } = require('node:test')
 const { userRepository } = require('../../src/repositories')
 const { requireUser, requireAdmin, extractBearerToken } = require('../../src/middlewares/auth')
-const { signAccessToken } = require('../../src/auth/token')
+// 單元測試不會載入 .env，先給定測試用金鑰
+process.env.JWT_SECRET ??= 'test-jwt-secret'
+const { signAccessToken } = require('../../src/services/auth.service')
 
 // 假資料庫：以 id 查使用者，取代真實的 repository 查詢
 const fakeUsers = new Map()
@@ -58,12 +60,8 @@ test('requireAdmin：一般會員 403，管理員通過', async () => {
     assert.equal(await run(requireAdmin, adminReq), true)
 })
 
-test('組員登入簽發的 token（payload 為 id / tokenVersion）可通過 requireUser', async () => {
+test('requireUser：其他金鑰簽發的 token 回 401', async () => {
     const jwt = require('jsonwebtoken')
-    const secret = process.env.JWT_SECRET || 'dev-only-insecure-jwt-secret'
-    // 模擬 services/auth.service.js 的 jwt.sign 寫法（未指定 algorithm，預設 HS256）
-    const token = jwt.sign({ id: '1', email: 'a@example.com', role: 'USER', tokenVersion: 1 }, secret, { expiresIn: '7d' })
-    const req = reqWithToken(token)
-    assert.equal(await run(requireUser, req), true)
-    assert.equal(req.user.id, '1')
+    const token = jwt.sign({ id: '1', tokenVersion: 1 }, 'another-secret', { expiresIn: '7d' })
+    await assert.rejects(run(requireUser, reqWithToken(token)), { statusCode: 401, code: 'UNAUTHORIZED' })
 })

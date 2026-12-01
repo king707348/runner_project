@@ -1,13 +1,12 @@
 /**
- * 【暫時替代】重新簽發 token 並寫回前端 cookie。
+ * 重新簽發 token 並寫回前端 cookie。
  * 修改密碼會遞增 tokenVersion，目前裝置手上的 token 也會失效；
  * 前端 changePassword 不會處理回傳的 token，因此由後端直接覆寫前端存 token 的 cookie（pacer_token）。
- * 之後換成組員的登入實作時一併替換。此檔先不 commit。
  *
  * 注意：前後端不同網域時（例如 pacer.com 與 api.pacer.com），需設定 COOKIE_DOMAIN=.pacer.com
  * 前端才讀得到這個 cookie。
  */
-const { signAccessToken } = require('./token');
+const { signAccessToken } = require('../services/auth.service');
 
 /** 與前端 utils/cookie.ts 的 TOKEN_KEY 相同 */
 const TOKEN_COOKIE_NAME = 'pacer_token';
