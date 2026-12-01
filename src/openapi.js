@@ -295,7 +295,7 @@ module.exports = {
         },
 
         // ===== 目前登入者（A07–A10）=====
-        '/api/v1/me': {
+        '/me': {
             get: {
                 tags: ['Me'],
                 summary: '取得目前登入者資料',
@@ -334,7 +334,7 @@ module.exports = {
                 }
             }
         },
-        '/api/v1/me/password': {
+        '/me/password': {
             put: {
                 tags: ['Me'],
                 summary: '修改密碼；成功後舊 token 全部失效，請把回應的新 token 重新填入 Authorize',
@@ -362,7 +362,7 @@ module.exports = {
         },
 
         // ===== 後台會員管理（A25–A27）=====
-        '/api/v1/admin/users/{id}/temp-password': {
+        '/admin/users/{id}/temp-password': {
             post: {
                 tags: ['Admin Users'],
                 summary: '為會員產生臨時密碼（重設密碼）；會員下次登入需立即改密碼',

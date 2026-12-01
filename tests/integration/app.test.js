@@ -130,7 +130,7 @@ test('JSON 格式錯誤回傳統一格式的 400', async () => {
 })
 
 test('未帶 token 呼叫需登入的 API 回傳 401', async () => {
-    const response = await fetch(`${baseUrl}/api/v1/me`)
+    const response = await fetch(`${baseUrl}/me`)
     const body = await response.json()
 
     assert.equal(response.status, 401)
@@ -138,7 +138,7 @@ test('未帶 token 呼叫需登入的 API 回傳 401', async () => {
 })
 
 test('token 格式錯誤回傳 401', async () => {
-    const response = await fetch(`${baseUrl}/api/v1/me`, {
+    const response = await fetch(`${baseUrl}/me`, {
         headers: { Authorization: 'Bearer not-a-jwt' }
     })
 

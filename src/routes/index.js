@@ -1,5 +1,5 @@
 /**
- * /api/v1 底下的所有業務路由。
+ * 需登入的業務路由（/me、/admin），直接掛在根路徑。
  */
 const express = require('express');
 const meRoutes = require('./me.routes');

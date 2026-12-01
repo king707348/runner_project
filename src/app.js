@@ -63,8 +63,8 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec, {
   swaggerOptions: { persistAuthorization: true },
 }));
 
-// 業務 API 統一掛在 /api/v1（對應前端 VITE_API_BASE_URL）
-app.use('/api/v1', apiRouter);
+// 業務 API（/me、/admin）與 /auth 相同，直接掛在根路徑，不加 /api/v1 前綴
+app.use(apiRouter);
 
 // 404 與全域錯誤處理必須放在所有路由之後
 app.use(notFound);
