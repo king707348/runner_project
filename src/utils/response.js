@@ -1,11 +1,12 @@
 /**
  * 統一回覆格式。
  *
- * 成功：{ success: true, data, meta? }
+ * 成功：{ success: true, data, meta? }（data 的欄位名稱一律轉成 camelCase）
  * 失敗：{ success: false, error: { code, message, fields? } }（對齊前端 ApiErrorBody）
  *
  * 賽事列表等需要分頁的 API，從資料庫取完資料後，請呼叫 paginated()。
  */
+const { camelizeKeys } = require('./camel-case');
 
 /**
  * 回覆一般成功結果。
@@ -14,7 +15,7 @@
  * @param {number} [statusCode=200]
  */
 function success(res, data = null, statusCode = 200) {
-  return res.status(statusCode).json({ success: true, data });
+  return res.status(statusCode).json({ success: true, data: camelizeKeys(data) });
 }
 
 /**
@@ -26,7 +27,7 @@ function success(res, data = null, statusCode = 200) {
 function paginated(res, data, { page, pageSize, total }) {
   return res.status(200).json({
     success: true,
-    data,
+    data: camelizeKeys(data),
     meta: {
       page,
       pageSize,
