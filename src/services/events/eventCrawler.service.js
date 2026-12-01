@@ -1,11 +1,19 @@
 const { eventRepository } = require('../../repositories/event.repository');
 const { crawlJobRepository } = require('../../repositories/crawl_job.repository');
 const { s3StorageService } = require('../storage/s3.service');
+const AppError = require('../../utils/app-error');
 const logger = require('../../utils/logger');
 const {
   parseCompetitionListHtml,
   parseCompetitionDetailHtml,
 } = require('./bijiEventParser');
+
+/**
+ * 以台灣時區取得今天的 YYYY-MM-DD（sv-SE 語系格式為 ISO YYYY-MM-DD）。
+ */
+function getTodayInTaipei() {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
+}
 
 class EventCrawlerService {
   constructor({
@@ -13,11 +21,13 @@ class EventCrawlerService {
     crawlJobRepo = crawlJobRepository,
     s3Service = s3StorageService,
     fetchFn = null,
+    todayFn = getTodayInTaipei,
   } = {}) {
     this.eventRepo = eventRepo;
     this.crawlJobRepo = crawlJobRepo;
     this.s3Service = s3Service;
     this._customFetch = fetchFn;
+    this.todayFn = todayFn;
   }
 
   /**
@@ -29,14 +39,28 @@ class EventCrawlerService {
    */
   async runManualCrawl({ operator = null, maxItems = 10 } = {}) {
     const fetchFn = this._customFetch || globalThis.fetch;
+    const today = this.todayFn();
     const startedAt = new Date();
     let crawlJobRecord = null;
+
+    // 檢查是否已有執行中的爬蟲任務，避免多位管理者同時觸發造成重複爬取
+    if (this.crawlJobRepo && typeof this.crawlJobRepo.findRunningCrawlJob === 'function') {
+      let runningJob = null;
+      try {
+        runningJob = await this.crawlJobRepo.findRunningCrawlJob();
+      } catch (err) {
+        logger.warn({ err }, '無法查詢執行中的 crawl_job（略過或為非 DB 測試環境）');
+      }
+      if (runningJob) {
+        throw new AppError('已有爬蟲任務正在執行中，請稍後再試', 409, 'CRAWL_JOB_ALREADY_RUNNING');
+      }
+    }
 
     try {
       if (this.crawlJobRepo && typeof this.crawlJobRepo.createCrawlJob === 'function') {
         crawlJobRecord = await this.crawlJobRepo.createCrawlJob({
           trigger: 'MANUAL',
-          status: 'SUCCESS',
+          status: 'RUNNING',
           sourceName: '運動筆記',
           fetchedCount: 0,
           submittedCount: 0,
@@ -71,7 +95,9 @@ class EventCrawlerService {
       const listItems = parseCompetitionListHtml(listHtml);
       fetchedCount = listItems.length;
 
-      const targetItems = listItems.slice(0, maxItems);
+      // 在 slice 前先過濾列表頁已過期的賽事，保留未過期與列表頁缺日期的項目（留待詳細頁二次確認）
+      const upcomingItems = listItems.filter((item) => !item.eventDate || item.eventDate >= today);
+      const targetItems = upcomingItems.slice(0, maxItems);
 
       for (const item of targetItems) {
         try {
@@ -90,40 +116,60 @@ class EventCrawlerService {
             logger.warn({ err: e, url: item.url }, '抓取賽事詳細頁失敗，改用列表基本資訊');
           }
 
-          const parsedEvent = parseCompetitionDetailHtml(detailHtml, item);
+          const { guessedFields, ...eventData } = parseCompetitionDetailHtml(detailHtml, item);
+
+          // 關鍵欄位 eventDate 缺失時不匯入
+          if (!eventData.eventDate) {
+            skippedEvents.push({
+              name: eventData.name,
+              reason: 'MISSING_EVENT_DATE',
+              fingerprint: eventData.fingerprint,
+            });
+            continue;
+          }
+
+          // 詳細頁二次確認賽事是否已結束
+          if (eventData.eventDate < today) {
+            skippedEvents.push({
+              name: eventData.name,
+              reason: 'EVENT_ENDED',
+              fingerprint: eventData.fingerprint,
+            });
+            continue;
+          }
 
           // 檢查指紋防重複 (Idempotency)
           let existing = null;
           if (this.eventRepo && typeof this.eventRepo.findEventByFingerprint === 'function') {
-            existing = await this.eventRepo.findEventByFingerprint(parsedEvent.fingerprint);
+            existing = await this.eventRepo.findEventByFingerprint(eventData.fingerprint);
           }
 
           if (existing) {
             skippedEvents.push({
-              name: parsedEvent.name,
+              name: eventData.name,
               reason: 'ALREADY_EXISTS',
-              fingerprint: parsedEvent.fingerprint,
+              fingerprint: eventData.fingerprint,
             });
             continue;
           }
 
           // 上傳賽事封面圖至 S3（若未設定或失敗則優雅降級保留原圖網址）
-          if (this.s3Service && typeof this.s3Service.uploadImageFromUrl === 'function' && parsedEvent.coverUrl) {
-            parsedEvent.coverUrl = await this.s3Service.uploadImageFromUrl(parsedEvent.coverUrl, 'events');
+          if (this.s3Service && typeof this.s3Service.uploadImageFromUrl === 'function' && eventData.coverUrl) {
+            eventData.coverUrl = await this.s3Service.uploadImageFromUrl(eventData.coverUrl, 'events');
           }
 
           // 新匯入資料一律為未審核 (PENDING)
-          parsedEvent.status = 'PENDING';
-          parsedEvent.source = 'MANUAL_CRAWL';
+          eventData.status = 'PENDING';
+          eventData.source = 'MANUAL_CRAWL';
           if (operator?.id) {
-            parsedEvent.creator = { id: operator.id };
+            eventData.creator = { id: operator.id };
           }
 
           let saved = null;
           if (this.eventRepo && typeof this.eventRepo.createEvent === 'function') {
-            saved = await this.eventRepo.createEvent(parsedEvent);
+            saved = await this.eventRepo.createEvent(eventData);
           } else {
-            saved = { id: `mock_${Date.now()}_${submittedCount}`, ...parsedEvent };
+            saved = { id: `mock_${Date.now()}_${submittedCount}`, ...eventData };
           }
 
           submittedCount += 1;
@@ -135,6 +181,7 @@ class EventCrawlerService {
             status: saved.status,
             distanceKm: saved.distanceKm,
             coverUrl: saved.coverUrl,
+            guessedFields,
           });
         } catch (itemErr) {
           logger.warn({ err: itemErr, eventName: item.name }, '解析或匯入單筆賽事失敗');
@@ -183,4 +230,5 @@ class EventCrawlerService {
 module.exports = {
   EventCrawlerService,
   eventCrawlerService: new EventCrawlerService(),
+  getTodayInTaipei,
 };

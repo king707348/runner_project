@@ -1,16 +1,36 @@
 const crypto = require('crypto');
 
-function computeFingerprint(sourceName, sourceUrl) {
-  return crypto.createHash('sha256').update(`${sourceName}:${sourceUrl}`).digest('hex').slice(0, 64);
+const UNKNOWN_COUNTY = '未知';
+
+function computeFingerprint(sourceName, sourceKey) {
+  return crypto.createHash('sha256').update(`${sourceName}:${sourceKey}`).digest('hex').slice(0, 64);
+}
+
+/**
+ * 把 HTML entity 轉回一般文字。
+ * &amp; 必須放在最後處理，避免 "&amp;lt;" 被誤轉成 "<"。
+ */
+function decodeHtmlEntities(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
 }
 
 function normalizeCounty(raw) {
-  if (!raw) return '未知';
+  if (!raw) return UNKNOWN_COUNTY;
   const trimmed = raw.trim();
+  if (!trimmed) return UNKNOWN_COUNTY;
   const counties = [
     '臺北市', '台北市', '新北市', '桃園市', '臺中市', '台中市', '臺南市', '台南市', '高雄市',
     '基隆市', '新竹市', '嘉義市', '新竹縣', '苗栗縣', '彰化縣', '南投縣', '雲林縣',
-    '嘉義縣', '屏東縣', '宜蘭縣', '花蓮縣', '臺東縣', '台東縣', '澎湖縣', '金門縣', '連江縣'
+    '嘉義縣', '屏東縣', '宜蘭縣', '花蓮縣', '臺東縣', '台東縣', '澎湖縣', '金門縣', '連江縣',
   ];
   for (const c of counties) {
     if (trimmed.includes(c)) {
@@ -43,7 +63,7 @@ function parseDistanceKm(rawStr) {
 }
 
 function determineCategory(name = '', divisions = []) {
-  const combined = (name + ' ' + divisions.join(' ')).toUpperCase();
+  const combined = `${name} ${divisions.join(' ')}`.toUpperCase();
   if (combined.includes('接力') || combined.includes('RELAY')) return 'RELAY';
   if (combined.includes('越野') || combined.includes('TRAIL')) return 'TRAIL';
   if (combined.includes('馬拉松') || combined.includes('MARATHON') || combined.includes('全馬') || combined.includes('半馬')) {
@@ -62,13 +82,13 @@ function parseCompetitionListHtml(html) {
 
     // Place
     const placeMatch = block.match(/<div class=["']competition-place["']><span>([^<]+)<\/span>/i);
-    const place = placeMatch ? placeMatch[1].trim() : '';
+    const place = placeMatch ? decodeHtmlEntities(placeMatch[1]).trim() : '';
 
     // Name & Link
     const nameMatch = block.match(/<a[^>]*href=['"]([^'"]*cid=\d+[^'"]*)['"][^>]*>([^<]+)<\/a>/i);
     const relativeUrl = nameMatch ? nameMatch[1].trim() : `/index.php?q=competition&act=info&cid=${cid}`;
     const fullUrl = relativeUrl.startsWith('http') ? relativeUrl : `https://running.biji.co${relativeUrl}`;
-    const name = nameMatch ? nameMatch[2].trim() : `賽事 ${cid}`;
+    const name = nameMatch ? decodeHtmlEntities(nameMatch[2]).trim() : `賽事 ${cid}`;
 
     // Date
     const dateMatch = block.match(/dates=(\d{8})\//i) || block.match(/(\d{4})[/-](\d{1,2})[/-](\d{1,2})/);
@@ -83,7 +103,7 @@ function parseCompetitionListHtml(html) {
 
     // Event items (distances/divisions)
     const divisionMatches = [...block.matchAll(/<div class=["']event-item[^"']*["'][^>]*>([^<]+)<\/div>/gi)];
-    const divisions = divisionMatches.map((d) => d[1].trim()).filter(Boolean);
+    const divisions = divisionMatches.map((d) => decodeHtmlEntities(d[1]).trim()).filter(Boolean);
 
     results.push({
       cid,
@@ -104,9 +124,14 @@ function parseCompetitionDetailHtml(html, basicInfo = {}) {
   const titles = [...html.matchAll(/<div class=["']data-title["']>([^<]+)<\/div>\s*<div class=["']data-content[^"']*["']>(.*?)<\/div>/gis)];
   for (const t of titles) {
     const key = t[1].trim();
-    const val = t[2].replace(/<[^>]+>/g, '').trim();
+    const val = decodeHtmlEntities(t[2].replace(/<[^>]+>/g, ''))
+      // 運動筆記簡介為截斷預覽，結尾可能殘留半個 entity（例如 "&#393..."）
+      .replace(/&#?\w*\.\.\.$/, '...')
+      .trim();
     fields[key] = val;
   }
+
+  const guessedFields = [];
 
   // Cover image
   const ogImgMatch = html.match(/<meta property=["']og:image["'] content=["']([^"']+)["']/i);
@@ -116,19 +141,21 @@ function parseCompetitionDetailHtml(html, basicInfo = {}) {
   const regLinkMatch = html.match(/<a[^>]*href=["']([^"']+)["'][^>]*class=["']comma-item["'][^>]*>([^<]*)<\/a>/i);
   const registrationUrl = regLinkMatch ? regLinkMatch[1].trim() : (basicInfo.url || 'https://running.biji.co');
 
-  // Dates (擷取首個合法日期，避免跨日區間造成 PostgreSQL date 欄位報錯)
+  // 關鍵欄位 eventDate：抓不到回傳 null，不編造今天日期
   const eventDate = extractIsoDate(fields['活動日期'])
     || extractIsoDate(basicInfo.eventDate)
-    || new Date().toISOString().slice(0, 10);
+    || null;
 
   // Registration start and end
   let registrationStart = null;
-  let registrationEnd;
+  let registrationEnd = null;
   const regDateMatch = (fields['其他時程'] || '').match(/(\d{4}\/\d{1,2}\/\d{1,2})[^\d]*~[^\d]*(\d{4}\/\d{1,2}\/\d{1,2})/);
   if (regDateMatch) {
     registrationStart = extractIsoDate(regDateMatch[1]);
-    registrationEnd = extractIsoDate(regDateMatch[2]) || eventDate;
-  } else {
+    registrationEnd = extractIsoDate(regDateMatch[2]);
+  }
+  if (!registrationEnd) {
+    guessedFields.push('registrationEnd');
     registrationEnd = eventDate;
   }
 
@@ -162,18 +189,37 @@ function parseCompetitionDetailHtml(html, basicInfo = {}) {
     }
   }
   if (!distanceKm) {
-    if (category === 'MARATHON') distanceKm = 42.195;
-    else distanceKm = 10.0;
+    guessedFields.push('distanceKm');
+    distanceKm = category === 'MARATHON' ? 42.195 : 10.0;
   }
 
+  // 縣市：列表頁為「未知」時當作無值，改從詳細頁「地點」判斷
+  const countyFromList = basicInfo.county && basicInfo.county !== UNKNOWN_COUNTY
+    ? basicInfo.county
+    : null;
+  const county = countyFromList || normalizeCounty(fields['地點']);
+
   const cleanedVenue = fields['地點'] ? fields['地點'].replace(/查看地圖/g, '').trim() : '';
+  const hasVenue = Boolean(cleanedVenue || basicInfo.place);
+  if (!hasVenue) {
+    guessedFields.push('venue');
+  }
+
   const cleanedOrganizer = fields['主辦單位'] ? fields['主辦單位'].trim() : '';
+  if (!cleanedOrganizer) {
+    guessedFields.push('organizer');
+  }
+
   const sourceUrl = (basicInfo.url || 'https://running.biji.co').slice(0, 500);
+  // 以穩定的賽事編號 cid 計算 fingerprint，避免主辦單位改名造成 URL 變更而重複匯入
+  const fingerprintKey = basicInfo.cid
+    ? `cid:${basicInfo.cid}`
+    : (basicInfo.url || basicInfo.name);
 
   return {
     name: (basicInfo.name || fields['賽事名稱'] || '運動筆記精選賽事').trim().slice(0, 150),
     category,
-    county: basicInfo.county || normalizeCounty(fields['地點']),
+    county,
     district: null,
     venue: (cleanedVenue || basicInfo.place || '台灣各地').slice(0, 150),
     organizer: (cleanedOrganizer || '主辦單位公告').slice(0, 150),
@@ -191,12 +237,15 @@ function parseCompetitionDetailHtml(html, basicInfo = {}) {
     source: 'MANUAL_CRAWL',
     sourceName: '運動筆記',
     sourceUrl,
-    fingerprint: computeFingerprint('運動筆記', basicInfo.url || basicInfo.name),
+    fingerprint: computeFingerprint('運動筆記', fingerprintKey),
+    guessedFields,
   };
 }
 
 module.exports = {
+  UNKNOWN_COUNTY,
   computeFingerprint,
+  decodeHtmlEntities,
   extractIsoDate,
   normalizeCounty,
   parseDistanceKm,

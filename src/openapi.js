@@ -301,7 +301,7 @@ module.exports = {
                                             type: 'object',
                                             properties: {
                                                 jobId: { type: 'string', nullable: true, example: '1' },
-                                                status: { type: 'string', enum: ['SUCCESS', 'NO_NEW', 'FAILED'], example: 'SUCCESS' },
+                                                status: { type: 'string', enum: ['RUNNING', 'SUCCESS', 'NO_NEW', 'FAILED'], example: 'SUCCESS' },
                                                 summary: {
                                                     type: 'object',
                                                     properties: {
@@ -335,6 +335,21 @@ module.exports = {
                                         success: { type: 'boolean', example: false },
                                         message: { type: 'string', example: '權限不足，只有 admin 才可以執行此操作' },
                                         code: { type: 'string', example: 'FORBIDDEN' }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    409: {
+                        description: '已有爬蟲任務正在執行中',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: false },
+                                        message: { type: 'string', example: '已有爬蟲任務正在執行中，請稍後再試' },
+                                        code: { type: 'string', example: 'CRAWL_JOB_ALREADY_RUNNING' }
                                     }
                                 }
                             }

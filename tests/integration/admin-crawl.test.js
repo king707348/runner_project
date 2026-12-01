@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const app = require('../../src/app');
 const {
+  UNKNOWN_COUNTY,
+  decodeHtmlEntities,
   parseCompetitionListHtml,
   parseCompetitionDetailHtml,
   parseDistanceKm,
@@ -151,6 +153,72 @@ test('Parser: handles edge cases (multi-day date, comma fee, year-like division,
   assert.equal(parsed.organizer, '主辦單位公告');
   assert.equal(parsed.name.length, 150);
   assert.equal(parsed.sourceUrl.length, 500);
+  assert.deepEqual(parsed.guessedFields, ['registrationEnd', 'distanceKm', 'venue', 'organizer']);
+});
+
+test('Parser: falls back to detail page venue when list county is UNKNOWN_COUNTY', () => {
+  const detailHtml = `
+    <div class="data-title">活動日期</div><div class="data-content">2027/01/10</div>
+    <div class="data-title">地點</div><div class="data-content">臺北市 總統府前凱達格蘭大道查看地圖</div>
+    <div class="data-title">主辦單位</div><div class="data-content">中華民國路跑協會</div>
+  `;
+  const parsed = parseCompetitionDetailHtml(detailHtml, {
+    cid: '13155',
+    name: '2027 渣打公益臺北馬拉松',
+    county: UNKNOWN_COUNTY,
+    url: 'https://running.biji.co/index.php?q=competition&act=info&cid=13155',
+    divisions: ['42K'],
+  });
+
+  assert.equal(parsed.county, '臺北市');
+  assert.equal(parsed.venue, '臺北市 總統府前凱達格蘭大道');
+});
+
+test('Parser: decodes HTML entities and strips truncated trailing entity in description', () => {
+  assert.equal(decodeHtmlEntities('&#36093;&#20107;&amp;'), '賽事&');
+  assert.equal(decodeHtmlEntities('&amp;lt;script&amp;gt;'), '&lt;script&gt;');
+
+  const detailHtml = `
+    <div class="data-title">活動日期</div><div class="data-content">2027/02/14</div>
+    <div class="data-title">簡介</div><div class="data-content">&#36093;&#20107;&#22909;&#31150;&amp;&#29518;&#21237;&#393...</div>
+  `;
+  const parsed = parseCompetitionDetailHtml(detailHtml, {
+    cid: '13200',
+    name: '實體測試賽',
+    county: '臺北市',
+    divisions: ['10K'],
+  });
+
+  assert.equal(parsed.description, '賽事好禮&獎勵...');
+});
+
+test('Parser: computes stable fingerprint from cid even when event title/URL changes', () => {
+  const detailHtml = '<div class="data-title">活動日期</div><div class="data-content">2027/01/10</div>';
+  const p1 = parseCompetitionDetailHtml(detailHtml, {
+    cid: '13155',
+    name: '2027 渣打公益臺北馬拉松',
+    url: 'https://running.biji.co/index.php?q=competition&act=info&cid=13155&subtitle=original',
+    divisions: ['42K'],
+  });
+  const p2 = parseCompetitionDetailHtml(detailHtml, {
+    cid: '13155',
+    name: '2027 渣打公益臺北馬拉松（已額滿）',
+    url: 'https://running.biji.co/index.php?q=competition&act=info&cid=13155&subtitle=full',
+    divisions: ['42K'],
+  });
+
+  assert.equal(p1.fingerprint, p2.fingerprint);
+});
+
+test('Parser: returns null eventDate instead of inventing today when date is missing', () => {
+  const parsed = parseCompetitionDetailHtml('<div class="data-title">主辦單位</div><div class="data-content">協會</div>', {
+    cid: '13999',
+    name: '無日期賽事',
+    county: '臺北市',
+    divisions: ['10K'],
+  });
+
+  assert.equal(parsed.eventDate, null);
 });
 
 test('EventCrawlerService: uploads cover image to S3, inserts PENDING events, and skips duplicates', async () => {
@@ -168,9 +236,14 @@ test('EventCrawlerService: uploads cover image to S3, inserts PENDING events, an
     },
   };
 
+  let initialJobStatus = null;
   let mockJobRecord = null;
   const mockCrawlJobRepo = {
+    async findRunningCrawlJob() {
+      return null;
+    },
     async createCrawlJob(data) {
+      initialJobStatus = data.status;
       mockJobRecord = { id: '101', ...data };
       return mockJobRecord;
     },
@@ -199,6 +272,7 @@ test('EventCrawlerService: uploads cover image to S3, inserts PENDING events, an
     crawlJobRepo: mockCrawlJobRepo,
     s3Service: mockS3Service,
     fetchFn: mockFetch,
+    todayFn: () => '2026-12-01',
   });
 
   const res1 = await service.runManualCrawl({
@@ -206,11 +280,14 @@ test('EventCrawlerService: uploads cover image to S3, inserts PENDING events, an
     maxItems: 5,
   });
 
+  assert.equal(initialJobStatus, 'RUNNING');
   assert.equal(res1.status, 'SUCCESS');
   assert.equal(res1.summary.submittedCount, 2);
   assert.equal(insertedInDb.length, 2);
   assert.equal(insertedInDb[0].status, 'PENDING');
   assert.equal(insertedInDb[1].status, 'PENDING');
+  assert.equal('guessedFields' in insertedInDb[0], false, 'guessedFields 不應寫入 DB');
+  assert.ok(Array.isArray(res1.insertedEvents[0].guessedFields));
   assert.match(insertedInDb[0].coverUrl, /^https:\/\/pacer-race-images-2026\.s3\.ap-southeast-2\.amazonaws\.com\/events\//);
   assert.equal(uploadedUrls.length, 2);
 
@@ -224,6 +301,78 @@ test('EventCrawlerService: uploads cover image to S3, inserts PENDING events, an
   assert.equal(res2.summary.submittedCount, 0);
   assert.equal(res2.summary.skippedCount, 2);
   assert.equal(uploadedUrls.length, 2);
+});
+
+test('EventCrawlerService: skips ended events and events missing eventDate', async () => {
+  const listHtmlWithEnded = `
+    <div id="cp_part_1001"><a href="https://calendar.google.com/?dates=20261130/20261201">日曆</a><div class="competition-place"><span>臺北市</span></div><div class="competition-name"><a href="/index.php?q=competition&act=info&cid=1001">昨天已結束賽事（列表有日）</a></div></div>
+    <div id="cp_part_1002"><div class="competition-place"><span>臺北市</span></div><div class="competition-name"><a href="/index.php?q=competition&act=info&cid=1002">詳細頁才發現已結束賽事</a></div></div>
+    <div id="cp_part_1003"><div class="competition-place"><span>臺北市</span></div><div class="competition-name"><a href="/index.php?q=competition&act=info&cid=1003">完全缺日期賽事</a></div></div>
+    <div id="cp_part_1004"><a href="https://calendar.google.com/?dates=20261220/20261221">日曆</a><div class="competition-place"><span>臺北市</span></div><div class="competition-name"><a href="/index.php?q=competition&act=info&cid=1004">未來正常賽事</a></div></div>
+  `;
+
+  const inserted = [];
+  const fetchedDetailUrls = [];
+  const service = new EventCrawlerService({
+    eventRepo: {
+      async findEventByFingerprint() { return null; },
+      async createEvent(data) { inserted.push(data); return { id: `${inserted.length}`, ...data }; },
+    },
+    crawlJobRepo: {
+      async findRunningCrawlJob() { return null; },
+      async createCrawlJob(data) { return { id: '201', ...data }; },
+      async updateCrawlJob(id, fields) { return { id, ...fields }; },
+    },
+    s3Service: { async uploadImageFromUrl(url) { return url; } },
+    todayFn: () => '2026-12-01',
+    fetchFn: async (url) => {
+      if (url.includes('cid=1002')) {
+        fetchedDetailUrls.push(url);
+        return { ok: true, text: async () => '<div class="data-title">活動日期</div><div class="data-content">2026/11/29</div>' };
+      }
+      if (url.includes('cid=1003')) {
+        fetchedDetailUrls.push(url);
+        return { ok: true, text: async () => '<div class="data-title">主辦單位</div><div class="data-content">測試協會</div>' };
+      }
+      if (url.includes('cid=1004')) {
+        fetchedDetailUrls.push(url);
+        return { ok: true, text: async () => '<div class="data-title">活動日期</div><div class="data-content">2026/12/20</div>' };
+      }
+      if (url.includes('cid=1001')) {
+        fetchedDetailUrls.push(url);
+        return { ok: true, text: async () => '' };
+      }
+      return { ok: true, text: async () => listHtmlWithEnded };
+    },
+  });
+
+  // maxItems: 3，因為 cid=1001 在列表頁就先被濾掉，不佔名額，所以 cid=1002/1003/1004 都會進來
+  const result = await service.runManualCrawl({ operator: { id: '1' }, maxItems: 3 });
+
+  assert.equal(fetchedDetailUrls.some((u) => u.includes('cid=1001')), false, '列表已過期賽事不應發起詳細頁請求');
+  assert.equal(result.summary.submittedCount, 1);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].name, '未來正常賽事');
+
+  const reasons = Object.fromEntries(result.skippedEvents.map((e) => [e.name, e.reason]));
+  assert.equal(reasons['詳細頁才發現已結束賽事'], 'EVENT_ENDED');
+  assert.equal(reasons['完全缺日期賽事'], 'MISSING_EVENT_DATE');
+});
+
+test('EventCrawlerService: throws 409 CRAWL_JOB_ALREADY_RUNNING when a RUNNING job exists', async () => {
+  const service = new EventCrawlerService({
+    eventRepo: {},
+    crawlJobRepo: {
+      async findRunningCrawlJob() {
+        return { id: '99', status: 'RUNNING' };
+      },
+    },
+  });
+
+  await assert.rejects(
+    () => service.runManualCrawl({ operator: { id: '1' } }),
+    (err) => err.statusCode === 409 && err.code === 'CRAWL_JOB_ALREADY_RUNNING',
+  );
 });
 
 let server;

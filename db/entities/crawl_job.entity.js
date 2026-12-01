@@ -19,10 +19,10 @@ const CrawlJobSchema = new EntitySchema({
       enumName: 'crawl_trigger',
       default: 'MANUAL',
     },
-    // 執行結果：SUCCESS 成功 / NO_NEW 無新資料 / FAILED 失敗
+    // 執行結果：RUNNING 執行中 / SUCCESS 成功 / NO_NEW 無新資料 / FAILED 失敗
     status: {
       type: 'enum',
-      enum: ['SUCCESS', 'NO_NEW', 'FAILED'],
+      enum: ['RUNNING', 'SUCCESS', 'NO_NEW', 'FAILED'],
       enumName: 'crawl_status',
     },
     sourceName: {
