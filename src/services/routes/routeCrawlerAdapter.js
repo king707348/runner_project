@@ -1,5 +1,7 @@
 const fs = require('fs');
 const path = require('path');
+const AppError = require('../../utils/app-error');
+const logger = require('../../utils/logger');
 const { haversineDistance } = require('./routeRecommendation.service');
 
 let cachedCuratedRoutes = null;
@@ -16,7 +18,7 @@ function loadCuratedRoutes() {
       return cachedCuratedRoutes;
     }
   } catch (err) {
-    console.warn('[RouteCrawlerAdapter] 讀取 curatedRoutes.json 失敗，使用備用資料集:', err.message);
+    logger.warn({ err }, '讀取 curatedRoutes.json 失敗，使用備用資料集');
   }
   return null;
 }
@@ -132,15 +134,15 @@ class RouteCrawlerAdapter {
   }) {
     // 1. 檢查頻率限制 (每分鐘最多 5 次)
     if (!this.checkRateLimit(clientId)) {
-      const rateLimitErr = new Error('查詢過於頻繁，每分鐘最多 5 次');
-      rateLimitErr.code = 'RATE_LIMITED';
-      rateLimitErr.status = 429;
-      throw rateLimitErr;
+      throw new AppError('查詢過於頻繁，每分鐘最多 5 次', 429, 'RATE_LIMITED');
     }
 
     const normCounty = county ? county.trim() : '';
     const normDistrict = district ? district.trim() : '';
-    const cacheKey = `${normCounty}_${normDistrict}_${lat != null ? Number(lat).toFixed(2) : ''}_${lng != null ? Number(lng).toFixed(2) : ''}_${targetDistance}_${limit}`;
+    const resolvedTarget = targetDistance != null ? Number(targetDistance) : 5.0;
+    const resolvedTolerance = toleranceKm != null ? Number(toleranceKm) : 2.0;
+    const resolvedLimit = limit != null ? Number(limit) : 4;
+    const cacheKey = `${normCounty}_${normDistrict}_${lat != null ? Number(lat).toFixed(2) : ''}_${lng != null ? Number(lng).toFixed(2) : ''}_${resolvedTarget}_${resolvedTolerance}_${resolvedLimit}`;
     const now = Date.now();
 
     // 2. 檢查記憶體快取
@@ -163,10 +165,7 @@ class RouteCrawlerAdapter {
     let timeoutId;
     const timeoutPromise = new Promise((_, reject) => {
       timeoutId = setTimeout(() => {
-        const timeoutErr = new Error('路線外部來源連線逾時 (超過 10 秒)');
-        timeoutErr.code = 'ROUTE_SOURCE_TIMEOUT';
-        timeoutErr.status = 504;
-        reject(timeoutErr);
+        reject(new AppError('路線外部來源連線逾時 (超過 10 秒)', 504, 'ROUTE_SOURCE_TIMEOUT'));
       }, 10000);
     });
 
@@ -176,9 +175,9 @@ class RouteCrawlerAdapter {
         district: normDistrict,
         lat: lat != null ? Number(lat) : undefined,
         lng: lng != null ? Number(lng) : undefined,
-        targetDistance: targetDistance != null ? Number(targetDistance) : 5.0,
-        toleranceKm: toleranceKm != null ? Number(toleranceKm) : 2.0,
-        limit: limit != null ? Number(limit) : 4,
+        targetDistance: resolvedTarget,
+        toleranceKm: resolvedTolerance,
+        limit: resolvedLimit,
       });
 
       const sortedRoutes = await Promise.race([computePromise, timeoutPromise]);
@@ -224,9 +223,10 @@ class RouteCrawlerAdapter {
 
     // 若有目標距離，優先過濾容差範圍內的路線；若無符合則保留所有候選路線
     let filteredByDistance = candidateRoutes;
-    if (targetDistance) {
+    if (targetDistance != null) {
+      const resolvedTolerance = toleranceKm ?? 2.0;
       const withinTol = candidateRoutes.filter(
-        (r) => Math.abs(r.distanceKm - targetDistance) <= (toleranceKm || 2.0)
+        (r) => Math.abs(r.distanceKm - targetDistance) <= resolvedTolerance
       );
       if (withinTol.length > 0) {
         filteredByDistance = withinTol;
@@ -260,51 +260,53 @@ class RouteCrawlerAdapter {
         }
 
         return {
-          id: String(r.id),
-          name: String(r.name),
-          distanceKm: Number(r.distanceKm),
-          county: String(r.county || ''),
-          district: String(r.district || ''),
-          surface: Array.isArray(r.surface) ? r.surface : ['一般路面'],
-          start: {
-            name: (r.start && r.start.name) || '起點',
-            note: (r.start && r.start.note) || '',
-            lat: (r.start && Number(r.start.lat)) || 0,
-            lng: (r.start && Number(r.start.lng)) || 0,
+          route: {
+            id: String(r.id),
+            name: String(r.name),
+            distanceKm: Number(r.distanceKm),
+            county: String(r.county || ''),
+            district: String(r.district || ''),
+            surface: Array.isArray(r.surface) ? r.surface : ['一般路面'],
+            start: {
+              name: (r.start && r.start.name) || '起點',
+              note: (r.start && r.start.note) || '',
+              lat: (r.start && Number(r.start.lat)) || 0,
+              lng: (r.start && Number(r.start.lng)) || 0,
+            },
+            end: {
+              name: (r.end && r.end.name) || '終點',
+              note: (r.end && r.end.note) || '',
+              lat: (r.end && Number(r.end.lat)) || 0,
+              lng: (r.end && Number(r.end.lng)) || 0,
+            },
+            loop: isLoop,
+            path: Array.isArray(r.path) ? r.path : [],
+            description: String(r.description || ''),
+            coverUrl: String(r.coverUrl || '/images/cover-meadow.jpg'),
+            source: {
+              name: (r.source && r.source.name) || '運動筆記跑步路線專區',
+              url: (r.source && r.source.url) || 'https://running.biji.co/index.php?q=route',
+            },
           },
-          end: {
-            name: (r.end && r.end.name) || '終點',
-            note: (r.end && r.end.note) || '',
-            lat: (r.end && Number(r.end.lat)) || 0,
-            lng: (r.end && Number(r.end.lng)) || 0,
-          },
-          loop: isLoop,
-          path: Array.isArray(r.path) ? r.path : [],
-          description: String(r.description || ''),
-          coverUrl: String(r.coverUrl || '/images/cover-meadow.jpg'),
-          source: {
-            name: (r.source && r.source.name) || '運動筆記跑步路線專區',
-            url: (r.source && r.source.url) || 'https://running.biji.co/index.php?q=route',
-          },
-          _distanceFromUser: distanceFromUser,
-          _distanceDiff: distanceDiff,
-          _isSameDistrict: isSameDistrict,
+          distanceFromUser,
+          distanceDiff,
+          isSameDistrict,
         };
       })
       .sort((a, b) => {
         // 同行政區優先
-        if (a._isSameDistrict !== b._isSameDistrict) {
-          return a._isSameDistrict ? -1 : 1;
+        if (a.isSameDistrict !== b.isSameDistrict) {
+          return a.isSameDistrict ? -1 : 1;
         }
         // 若有座標，距離使用者起點近的優先
-        if (a._distanceFromUser !== null && b._distanceFromUser !== null) {
-          return a._distanceFromUser - b._distanceFromUser;
+        if (a.distanceFromUser !== null && b.distanceFromUser !== null) {
+          return a.distanceFromUser - b.distanceFromUser;
         }
         // 依與目標距離差由小到大排序
-        return a._distanceDiff - b._distanceDiff;
+        return a.distanceDiff - b.distanceDiff;
       })
       .slice(0, limit)
-      .map(({ _distanceFromUser, _distanceDiff, _isSameDistrict, ...cleanRoute }) => cleanRoute);
+      .map((item) => item.route);
   }
 }
 

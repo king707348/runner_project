@@ -2,7 +2,12 @@ const assert = require('node:assert/strict');
 const { after, before, beforeEach, test } = require('node:test');
 require('dotenv').config();
 const app = require('../../src/app');
+const AppError = require('../../src/utils/app-error');
 const RouteCrawlerAdapter = require('../../src/services/routes/routeCrawlerAdapter');
+const {
+  haversineDistance,
+  calculatePathDistance,
+} = require('../../src/services/routes/routeRecommendation.service');
 
 let server;
 let baseUrl;
@@ -159,4 +164,81 @@ test('GET /api/v1/routes/recommendations returns empty array for non-existent co
   const json = await response.json();
   assert.equal(json.success, true);
   assert.deepEqual(json.data.routes, []);
+});
+
+test('haversineDistance and calculatePathDistance compute expected distances', () => {
+  assert.equal(calculatePathDistance([]), 0);
+  assert.equal(calculatePathDistance(null), 0);
+  assert.equal(calculatePathDistance([[25.0335, 121.5358]]), 0);
+  assert.equal(haversineDistance(25.0335, 121.5358, 25.0335, 121.5358), 0);
+
+  const p1 = [25.0726, 121.535];
+  const p2 = [25.0745, 121.541];
+  const p3 = [25.0786, 121.556];
+  const expectedSum = Number(
+    (haversineDistance(...p1, ...p2) + haversineDistance(...p2, ...p3)).toFixed(2)
+  );
+  assert.equal(calculatePathDistance([p1, p2, p3]), expectedSum);
+  assert.ok(expectedSum > 0);
+});
+
+test('GET /api/v1/routes/recommendations respects toleranceKm=0 and separates cache keys by toleranceKm', async () => {
+  const urlTol0 = `${baseUrl}/api/v1/routes/recommendations?county=臺北市&targetDistance=19.33&toleranceKm=0`;
+  const urlTol5 = `${baseUrl}/api/v1/routes/recommendations?county=臺北市&targetDistance=19.33&toleranceKm=5`;
+
+  const resTol0 = await fetch(urlTol0);
+  assert.equal(resTol0.status, 200);
+  const jsonTol0 = await resTol0.json();
+  assert.equal(jsonTol0.data.cached, false);
+  assert.ok(jsonTol0.data.routes.length >= 1);
+  assert.ok(jsonTol0.data.routes.every((r) => r.distanceKm === 19.33));
+
+  const resTol5 = await fetch(urlTol5);
+  assert.equal(resTol5.status, 200);
+  const jsonTol5 = await resTol5.json();
+  assert.equal(jsonTol5.data.cached, false);
+  assert.ok(jsonTol5.data.routes.length > jsonTol0.data.routes.length);
+});
+
+test('GET /api/v1/routes/recommendations validates lat/lng range, toleranceKm, and limit', async () => {
+  const invalidUrls = [
+    `${baseUrl}/api/v1/routes/recommendations?lat=91&lng=121.5`,
+    `${baseUrl}/api/v1/routes/recommendations?lat=25.0&lng=181`,
+    `${baseUrl}/api/v1/routes/recommendations?county=臺北市&toleranceKm=-1`,
+    `${baseUrl}/api/v1/routes/recommendations?county=臺北市&limit=0`,
+    `${baseUrl}/api/v1/routes/recommendations?county=臺北市&limit=1.5`,
+  ];
+
+  for (const url of invalidUrls) {
+    const res = await fetch(url);
+    assert.equal(res.status, 400);
+    const json = await res.json();
+    assert.equal(json.success, false);
+    assert.equal(json.code, 'VALIDATION_ERROR');
+  }
+});
+
+test('GET /api/v1/routes/recommendations returns 504 ROUTE_SOURCE_TIMEOUT on timeout', async () => {
+  const originalFetch = RouteCrawlerAdapter.fetchRecommendations;
+  RouteCrawlerAdapter.fetchRecommendations = async () => {
+    throw new AppError('路線外部來源連線逾時 (超過 10 秒)', 504, 'ROUTE_SOURCE_TIMEOUT');
+  };
+
+  try {
+    const res = await fetch(`${baseUrl}/api/v1/routes/recommendations?county=臺北市`);
+    assert.equal(res.status, 504);
+    const json = await res.json();
+    assert.equal(json.success, false);
+    assert.equal(json.code, 'ROUTE_SOURCE_TIMEOUT');
+  } finally {
+    RouteCrawlerAdapter.fetchRecommendations = originalFetch;
+  }
+});
+
+test('GET /api-docs.json includes /api/v1/routes/recommendations', async () => {
+  const res = await fetch(`${baseUrl}/api-docs.json`);
+  assert.equal(res.status, 200);
+  const spec = await res.json();
+  assert.ok(spec.paths['/api/v1/routes/recommendations']);
+  assert.ok(spec.paths['/api/v1/routes/recommendations'].get);
 });

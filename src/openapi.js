@@ -357,6 +357,158 @@ module.exports = {
                     }
                 }
             }
+        },
+        // GET /api/v1/routes/recommendations：前台路線推薦 API
+        '/api/v1/routes/recommendations': {
+            get: {
+                summary: '取得推薦跑步路線清單',
+                description: '依據縣市行政區（county）或 GPS 經緯度（lat 與 lng）即時推薦跑步路線，支援距離容差篩選與記憶體快取。',
+                parameters: [
+                    {
+                        name: 'county',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'string', example: '臺北市' },
+                        description: '縣市名稱（未提供 lat 與 lng 時必填）'
+                    },
+                    {
+                        name: 'district',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'string', example: '中山區' },
+                        description: '行政區名稱（同行政區路線將優先排序）'
+                    },
+                    {
+                        name: 'lat',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: -90, maximum: 90, example: 25.0478 },
+                        description: '使用者目前位置緯度（須與 lng 成對提供）'
+                    },
+                    {
+                        name: 'lng',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: -180, maximum: 180, example: 121.517 },
+                        description: '使用者目前位置經度（須與 lat 成對提供）'
+                    },
+                    {
+                        name: 'targetDistance',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', exclusiveMinimum: 0, default: 5.0, example: 5.0 },
+                        description: '目標跑步距離（公里，須大於 0）'
+                    },
+                    {
+                        name: 'toleranceKm',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: 0, default: 2.0, example: 2.0 },
+                        description: '距離容差範圍（公里，須大於等於 0）'
+                    },
+                    {
+                        name: 'limit',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'integer', minimum: 1, maximum: 20, default: 4, example: 4 },
+                        description: '最多回傳筆數（正整數，上限 20）'
+                    }
+                ],
+                responses: {
+                    200: {
+                        description: '成功取得推薦路線清單',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: true },
+                                        data: {
+                                            type: 'object',
+                                            properties: {
+                                                origin: {
+                                                    type: 'object',
+                                                    properties: {
+                                                        county: { type: 'string', example: '臺北市' },
+                                                        district: { type: 'string', example: '中山區' }
+                                                    }
+                                                },
+                                                cached: { type: 'boolean', example: false },
+                                                routes: {
+                                                    type: 'array',
+                                                    items: {
+                                                        type: 'object',
+                                                        properties: {
+                                                            id: { type: 'string', example: 'r_tp_001' },
+                                                            name: { type: 'string', example: '大佳河濱—美堤河濱水岸大道' },
+                                                            distanceKm: { type: 'number', example: 5.2 },
+                                                            county: { type: 'string', example: '臺北市' },
+                                                            district: { type: 'string', example: '中山區' },
+                                                            surface: { type: 'array', items: { type: 'string' } },
+                                                            start: { type: 'object' },
+                                                            end: { type: 'object' },
+                                                            loop: { type: 'boolean', example: false },
+                                                            path: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
+                                                            description: { type: 'string' },
+                                                            coverUrl: { type: 'string' },
+                                                            source: { type: 'object' }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    400: {
+                        description: '查詢參數驗證失敗',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: false },
+                                        message: { type: 'string', example: '請提供縣市（county）或提供經緯度座標（lat 與 lng）' },
+                                        code: { type: 'string', example: 'VALIDATION_ERROR' }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    429: {
+                        description: '查詢過於頻繁（每分鐘最多 5 次）',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: false },
+                                        message: { type: 'string', example: '查詢過於頻繁，每分鐘最多 5 次' },
+                                        code: { type: 'string', example: 'RATE_LIMITED' }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    504: {
+                        description: '路線外部來源連線逾時（超過 10 秒）',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: false },
+                                        message: { type: 'string', example: '路線外部來源連線逾時 (超過 10 秒)' },
+                                        code: { type: 'string', example: 'ROUTE_SOURCE_TIMEOUT' }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
