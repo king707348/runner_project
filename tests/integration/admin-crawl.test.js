@@ -239,8 +239,8 @@ test('EventCrawlerService: uploads cover image to S3, inserts PENDING events, an
   let initialJobStatus = null;
   let mockJobRecord = null;
   const mockCrawlJobRepo = {
-    async findRunningCrawlJob() {
-      return null;
+    async findRunningCrawlJobs() {
+      return [];
     },
     async createCrawlJob(data) {
       initialJobStatus = data.status;
@@ -319,7 +319,7 @@ test('EventCrawlerService: skips ended events and events missing eventDate', asy
       async createEvent(data) { inserted.push(data); return { id: `${inserted.length}`, ...data }; },
     },
     crawlJobRepo: {
-      async findRunningCrawlJob() { return null; },
+      async findRunningCrawlJobs() { return []; },
       async createCrawlJob(data) { return { id: '201', ...data }; },
       async updateCrawlJob(id, fields) { return { id, ...fields }; },
     },
@@ -359,12 +359,74 @@ test('EventCrawlerService: skips ended events and events missing eventDate', asy
   assert.equal(reasons['完全缺日期賽事'], 'MISSING_EVENT_DATE');
 });
 
-test('EventCrawlerService: throws 409 CRAWL_JOB_ALREADY_RUNNING when a RUNNING job exists', async () => {
+test('EventCrawlerService: throws 409 when a RUNNING job started 5 minutes ago', async () => {
+  const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000);
   const service = new EventCrawlerService({
     eventRepo: {},
     crawlJobRepo: {
-      async findRunningCrawlJob() {
-        return { id: '99', status: 'RUNNING' };
+      async findRunningCrawlJobs() {
+        return [{ id: '99', status: 'RUNNING', startedAt: fiveMinAgo }];
+      },
+    },
+  });
+
+  await assert.rejects(
+    () => service.runManualCrawl({ operator: { id: '1' } }),
+    (err) => err.statusCode === 409 && err.code === 'CRAWL_JOB_ALREADY_RUNNING',
+  );
+});
+
+test('EventCrawlerService: marks stale RUNNING job (31 min ago) as FAILED and proceeds', async () => {
+  const thirtyOneMinAgo = new Date(Date.now() - 31 * 60 * 1000);
+  const updatedCalls = [];
+
+  const service = new EventCrawlerService({
+    eventRepo: {
+      async findEventByFingerprint() { return null; },
+      async createEvent(data) { return { id: '1', ...data }; },
+    },
+    crawlJobRepo: {
+      async findRunningCrawlJobs() {
+        return [{ id: '88', status: 'RUNNING', startedAt: thirtyOneMinAgo }];
+      },
+      async createCrawlJob(data) {
+        return { id: '89', ...data };
+      },
+      async updateCrawlJob(id, fields) {
+        updatedCalls.push({ id, ...fields });
+        return { id, ...fields };
+      },
+    },
+    s3Service: { async uploadImageFromUrl(url) { return url; } },
+    todayFn: () => '2026-12-01',
+    fetchFn: async (url) => {
+      if (url.includes('act=info')) {
+        return { ok: true, text: async () => MOCK_DETAIL_HTML };
+      }
+      return { ok: true, text: async () => MOCK_LIST_HTML };
+    },
+  });
+
+  const result = await service.runManualCrawl({ operator: { id: '1' }, maxItems: 1 });
+
+  assert.equal(result.status, 'SUCCESS');
+  assert.equal(result.summary.submittedCount, 1);
+  const staleUpdate = updatedCalls.find((c) => c.id === '88');
+  assert.ok(staleUpdate);
+  assert.equal(staleUpdate.status, 'FAILED');
+});
+
+test('EventCrawlerService: throws 409 when createCrawlJob hits PG 23505 unique violation', async () => {
+  const service = new EventCrawlerService({
+    eventRepo: {},
+    crawlJobRepo: {
+      async findRunningCrawlJobs() {
+        return [];
+      },
+      async createCrawlJob() {
+        const err = new Error('duplicate key value violates unique constraint');
+        err.driverError = { code: '23505' };
+        throw err;
       },
     },
   });

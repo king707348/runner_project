@@ -53,11 +53,11 @@ class CrawlJobRepository {
   }
 
   /**
-   * 查詢目前是否已有正在執行中的爬蟲任務。
+   * 查詢所有狀態為執行中的爬蟲任務。
    */
-  async findRunningCrawlJob(manager) {
+  async findRunningCrawlJobs(manager) {
     const repo = this.getRepository(manager);
-    return repo.findOneBy({ status: 'RUNNING' });
+    return repo.findBy({ status: 'RUNNING' });
   }
 
   /**

@@ -8,6 +8,9 @@ const {
   parseCompetitionDetailHtml,
 } = require('./bijiEventParser');
 
+// 超過 30 分鐘仍停在 RUNNING，視為中途中斷（例如 server 重啟），自動標記為 FAILED 避免永久鎖死
+const STALE_RUNNING_JOB_MS = 30 * 60 * 1000;
+
 /**
  * 以台灣時區取得今天的 YYYY-MM-DD（sv-SE 語系格式為 ISO YYYY-MM-DD）。
  */
@@ -43,16 +46,30 @@ class EventCrawlerService {
     const startedAt = new Date();
     let crawlJobRecord = null;
 
-    // 檢查是否已有執行中的爬蟲任務，避免多位管理者同時觸發造成重複爬取
-    if (this.crawlJobRepo && typeof this.crawlJobRepo.findRunningCrawlJob === 'function') {
-      let runningJob = null;
+    // 檢查執行中的爬蟲任務：未逾時回 409，已逾時則自動標記為 FAILED 以免永久鎖死
+    if (this.crawlJobRepo && typeof this.crawlJobRepo.findRunningCrawlJobs === 'function') {
+      let runningJobs = [];
       try {
-        runningJob = await this.crawlJobRepo.findRunningCrawlJob();
+        runningJobs = await this.crawlJobRepo.findRunningCrawlJobs();
       } catch (err) {
         logger.warn({ err }, '無法查詢執行中的 crawl_job（略過或為非 DB 測試環境）');
       }
-      if (runningJob) {
-        throw new AppError('已有爬蟲任務正在執行中，請稍後再試', 409, 'CRAWL_JOB_ALREADY_RUNNING');
+
+      for (const job of runningJobs) {
+        const elapsedMs = Date.now() - new Date(job.startedAt).getTime();
+
+        if (elapsedMs < STALE_RUNNING_JOB_MS) {
+          throw new AppError('已有爬蟲任務正在執行中，請稍後再試', 409, 'CRAWL_JOB_ALREADY_RUNNING');
+        }
+
+        if (typeof this.crawlJobRepo.updateCrawlJob === 'function') {
+          await this.crawlJobRepo.updateCrawlJob(job.id, {
+            status: 'FAILED',
+            failureReason: '任務逾時未完成（可能因伺服器重啟而中斷），系統自動標記為失敗',
+            finishedAt: new Date(),
+          });
+          logger.warn({ jobId: job.id }, '發現逾時的 RUNNING crawl_job，已自動標記為 FAILED');
+        }
       }
     }
 
@@ -70,6 +87,11 @@ class EventCrawlerService {
         });
       }
     } catch (err) {
+      // 23505 = PostgreSQL unique violation：由 partial unique index 擋下極短時間內的並發觸發
+      const pgCode = err.driverError?.code ?? err.code;
+      if (pgCode === '23505') {
+        throw new AppError('已有爬蟲任務正在執行中，請稍後再試', 409, 'CRAWL_JOB_ALREADY_RUNNING');
+      }
       logger.warn({ err }, '無法建立初始 crawl_job 記錄（略過或為非 DB 測試環境）');
     }
 

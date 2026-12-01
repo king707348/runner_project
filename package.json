@@ -8,7 +8,7 @@
     "test": "cross-env NODE_ENV=test LOG_LEVEL=silent node --test \"tests/**/*.test.js\"",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down",
-    "db:migrate": "typeorm migration:run -d db/data-source.js",
+    "db:migrate": "typeorm migration:run -d db/data-source.js --transaction each",
     "db:revert": "typeorm migration:revert -d db/data-source.js",
     "db:migration:generate": "typeorm migration:generate -d db/data-source.js db/migrations/Change",
     "db:schema:check": "typeorm schema:log -d db/data-source.js",

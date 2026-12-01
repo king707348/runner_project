@@ -18,6 +18,8 @@ function createDataSourceConfig() {
     entities: [UserSchema, EventSchema, CrawlJobSchema],
     migrations: [path.join(__dirname, 'migrations/*.js')],
     migrationsTableName: 'migrations',
+    // 每支 migration 獨立交易，避免新增 PostgreSQL enum 值後在同一交易內使用新值報錯
+    migrationsTransactionMode: 'each',
     // 禁止自動同步結構，資料表異動一律透過 migration 管理
     synchronize: false,
     // 僅開發環境印出 SQL
