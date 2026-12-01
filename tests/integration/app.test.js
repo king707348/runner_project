@@ -86,16 +86,14 @@ test('GET /api-docs.json exposes the documented API paths', async () => {
         Object.keys(spec.paths['/auth/register'].post.responses[201].content['application/json'].schema.properties.data.properties),
         ['id', 'email', 'nickname']
     )
-    assert.ok(spec.paths['/auth/register'].post.responses[400].content['application/json'].schema.properties.code.enum.includes('GOOGLE_ACCOUNT'))
-    assert.equal(
-        spec.paths['/auth/register'].post.responses[400].content['application/json'].examples.googleAccount.value.code,
-        'GOOGLE_ACCOUNT'
-    )
-    assert.ok(spec.paths['/auth/login'].post.responses[401].content['application/json'].schema.properties.code.enum.includes('GOOGLE_ACCOUNT'))
-    assert.equal(
-        spec.paths['/auth/login'].post.responses[401].content['application/json'].examples.googleAccount.value.code,
-        'GOOGLE_ACCOUNT'
-    )
+    // 錯誤回應需與實際格式一致：{ success: false, error: { code, message } }
+    const registerError = spec.paths['/auth/register'].post.responses[400].content['application/json']
+    assert.equal(registerError.schema.$ref, '#/components/schemas/ErrorBody')
+    assert.equal(registerError.examples.googleAccount.value.error.code, 'GOOGLE_ACCOUNT')
+    const loginError = spec.paths['/auth/login'].post.responses[401].content['application/json']
+    assert.equal(loginError.schema.$ref, '#/components/schemas/ErrorBody')
+    assert.equal(loginError.examples.googleAccount.value.error.code, 'GOOGLE_ACCOUNT')
+    assert.deepEqual(Object.keys(spec.components.schemas.ErrorBody.properties.error.properties), ['code', 'message'])
 })
 
 test('GET /api-docs serves the Swagger UI', async () => {

@@ -32,19 +32,27 @@ function okResponse(description, dataSchema) {
 /**
  * 產生失敗回應定義（統一 ErrorBody 格式）。
  * @param {string} description
+ * @param {Record<string, [string, string]>} [examples] 範例名稱對應 [code, message]，供 Swagger UI 切換顯示
  */
-function errorResponse(description) {
-    return {
-        description,
-        content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorBody' } } }
+function errorResponse(description, examples) {
+    const media = { schema: { $ref: '#/components/schemas/ErrorBody' } }
+    if (examples) {
+        media.examples = Object.fromEntries(
+            Object.entries(examples).map(([name, [code, message]]) => [
+                name,
+                { value: { success: false, error: { code, message } } }
+            ])
+        )
     }
+    return { description, content: { 'application/json': media } }
 }
 
 module.exports = {
     openapi: '3.0.3',
     info: {
         title: 'Runner Project API',
-        version: '1.0.0'
+        // 與 package.json 同步，避免 semantic-release 升版後文件版本落後
+        version: require('../package.json').version
     },
     paths: {
         // GET /：API 存活檢查
@@ -86,6 +94,21 @@ module.exports = {
                                         statusCode: { type: 'integer', example: 200 },
                                         message: { type: 'string', example: 'success get health' },
                                         data: { type: 'object', example: {} }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    500: {
+                        description: 'Database connection check failed',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        status: { type: 'string', example: 'error' },
+                                        statusCode: { type: 'integer', example: 500 },
+                                        message: { type: 'string', example: 'database connection check failed' }
                                     }
                                 }
                             }
@@ -142,56 +165,14 @@ module.exports = {
                             }
                         }
                     },
-                    400: {
-                        description: 'Missing required fields, invalid registration data, or Gmail address',
-                        content: {
-                            'application/json': {
-                                schema: {
-                                    type: 'object',
-                                    properties: {
-                                        success: { type: 'boolean', example: false },
-                                        message: { type: 'string', example: 'email、nickname、password 為必填' },
-                                        code: {
-                                            type: 'string',
-                                            enum: ['VALIDATION_ERROR', 'GOOGLE_ACCOUNT', 'INVALID_PASSWORD'],
-                                            example: 'VALIDATION_ERROR'
-                                        }
-                                    }
-                                },
-                                examples: {
-                                    googleAccount: {
-                                        value: {
-                                            success: false,
-                                            message: '此為 Gmail 帳號，請使用 Google 登入',
-                                            code: 'GOOGLE_ACCOUNT'
-                                        }
-                                    },
-                                    invalidPassword: {
-                                        value: {
-                                            success: false,
-                                            message: '密碼需為 8～72 字，且至少包含一個英文字母與一個數字',
-                                            code: 'INVALID_PASSWORD'
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    409: {
-                        description: 'Email is already registered',
-                        content: {
-                            'application/json': {
-                                schema: {
-                                    type: 'object',
-                                    properties: {
-                                        success: { type: 'boolean', example: false },
-                                        message: { type: 'string', example: '此 Email 已被註冊' },
-                                        code: { type: 'string', example: 'EMAIL_EXISTS' }
-                                    }
-                                }
-                            }
-                        }
-                    },
+                    400: errorResponse('Missing required fields, invalid registration data, or Gmail address', {
+                        validationError: ['VALIDATION_ERROR', 'email、nickname、password 為必填'],
+                        googleAccount: ['GOOGLE_ACCOUNT', '此為 Gmail 帳號，請使用 Google 登入'],
+                        invalidPassword: ['INVALID_PASSWORD', '密碼需為 8～72 字，且至少包含一個英文字母與一個數字']
+                    }),
+                    409: errorResponse('Email is already registered', {
+                        emailExists: ['EMAIL_EXISTS', '此 Email 已被註冊']
+                    }),
                     500: {
                         description: 'Internal server error'
                     }
@@ -249,44 +230,13 @@ module.exports = {
                             }
                         }
                     },
-                    400: {
-                        description: 'Email or password is missing'
-                    },
-                    401: {
-                        description: 'Invalid credentials or Google OAuth account',
-                        content: {
-                            'application/json': {
-                                schema: {
-                                    type: 'object',
-                                    properties: {
-                                        success: { type: 'boolean', example: false },
-                                        message: { type: 'string', example: '帳號或密碼錯誤' },
-                                        code: {
-                                            type: 'string',
-                                            enum: ['INVALID_CREDENTIALS', 'GOOGLE_ACCOUNT'],
-                                            example: 'INVALID_CREDENTIALS'
-                                        }
-                                    }
-                                },
-                                examples: {
-                                    invalidCredentials: {
-                                        value: {
-                                            success: false,
-                                            message: '帳號或密碼錯誤',
-                                            code: 'INVALID_CREDENTIALS'
-                                        }
-                                    },
-                                    googleAccount: {
-                                        value: {
-                                            success: false,
-                                            message: '此為 Gmail 帳號，請使用 Google 登入',
-                                            code: 'GOOGLE_ACCOUNT'
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
+                    400: errorResponse('Email or password is missing', {
+                        validationError: ['VALIDATION_ERROR', 'email、password 為必填']
+                    }),
+                    401: errorResponse('Invalid credentials or Google OAuth account', {
+                        invalidCredentials: ['INVALID_CREDENTIALS', '帳號或密碼錯誤'],
+                        googleAccount: ['GOOGLE_ACCOUNT', '此為 Gmail 帳號，請使用 Google 登入']
+                    }),
                     500: {
                         description: 'Internal server error'
                     }
