@@ -37,6 +37,8 @@ test('updateNickname：長度不符或非字串回 VALIDATION_ERROR', async () =
     for (const bad of ['a', ' a ', 'x'.repeat(21), null, 123]) {
         await assert.rejects(userService.updateNickname({ id: '1' }, bad), (err) => {
             assert.equal(err.code, 'VALIDATION_ERROR')
+            // 具體原因需直接放在 message，前端才能顯示
+            assert.equal(err.message, '暱稱需為 2～20 字')
             return true
         })
     }
@@ -52,14 +54,15 @@ test('changePassword：成功後更新雜湊、清除強制改密碼並遞增 to
 
 test('changePassword：各種錯誤情境', async () => {
     const cases = [
-        [{ id: '3' }, { currentPassword: 'x', newPassword: 'Newpass99' }, 'NO_PASSWORD_ACCOUNT'],
-        [{ id: '1' }, { currentPassword: 'wrong', newPassword: 'Newpass99' }, 'WRONG_PASSWORD'],
-        [{ id: '1' }, { currentPassword: 'Abcd1234', newPassword: 'short' }, 'VALIDATION_ERROR'],
-        [{ id: '1' }, { currentPassword: 'Abcd1234', newPassword: 'Abcd1234' }, 'VALIDATION_ERROR'],
+        [{ id: '3' }, { currentPassword: 'x', newPassword: 'Newpass99' }, 'NO_PASSWORD_ACCOUNT', 'Google 會員沒有密碼'],
+        [{ id: '1' }, { currentPassword: 'wrong', newPassword: 'Newpass99' }, 'WRONG_PASSWORD', '目前密碼不正確'],
+        [{ id: '1' }, { currentPassword: 'Abcd1234', newPassword: 'short' }, 'VALIDATION_ERROR', '新密碼至少 8 碼，需包含英文與數字'],
+        [{ id: '1' }, { currentPassword: 'Abcd1234', newPassword: 'Abcd1234' }, 'VALIDATION_ERROR', '新密碼不可與目前密碼相同'],
     ]
-    for (const [user, body, code] of cases) {
+    for (const [user, body, code, message] of cases) {
         await assert.rejects(userService.changePassword(user, body), (err) => {
             assert.equal(err.code, code)
+            assert.equal(err.message, message)
             return true
         })
     }

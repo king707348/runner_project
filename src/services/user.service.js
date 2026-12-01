@@ -54,9 +54,11 @@ function generateTempPassword() {
 async function updateNickname(currentUser, nickname) {
   const trimmed = typeof nickname === 'string' ? nickname.trim() : '';
   if (trimmed.length < NICKNAME_MIN_LENGTH || trimmed.length > NICKNAME_MAX_LENGTH) {
-    throw new AppError('欄位格式錯誤', 400, 'VALIDATION_ERROR', {
-      nickname: `暱稱需為 ${NICKNAME_MIN_LENGTH}～${NICKNAME_MAX_LENGTH} 字`,
-    });
+    throw new AppError(
+      `暱稱需為 ${NICKNAME_MIN_LENGTH}～${NICKNAME_MAX_LENGTH} 字`,
+      400,
+      'VALIDATION_ERROR',
+    );
   }
 
   await userRepository.updateUser(currentUser.id, { nickname: trimmed });
@@ -79,13 +81,13 @@ async function changePassword(currentUser, { currentPassword, newPassword } = {}
     throw new AppError('Google 會員沒有密碼', 400, 'NO_PASSWORD_ACCOUNT');
   }
   if (!(await verifyPassword(currentPassword, user.passwordHash))) {
-    throw new AppError('目前密碼不正確', 400, 'WRONG_PASSWORD', { currentPassword: '目前密碼不正確' });
+    throw new AppError('目前密碼不正確', 400, 'WRONG_PASSWORD');
   }
   if (!isValidPassword(newPassword)) {
-    throw new AppError('欄位格式錯誤', 400, 'VALIDATION_ERROR', { newPassword: '至少 8 碼，需包含英文與數字' });
+    throw new AppError('新密碼至少 8 碼，需包含英文與數字', 400, 'VALIDATION_ERROR');
   }
   if (newPassword === currentPassword) {
-    throw new AppError('欄位格式錯誤', 400, 'VALIDATION_ERROR', { newPassword: '新密碼不可與目前密碼相同' });
+    throw new AppError('新密碼不可與目前密碼相同', 400, 'VALIDATION_ERROR');
   }
 
   return userRepository.updateUser(user.id, {
