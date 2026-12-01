@@ -54,6 +54,15 @@ module.exports = {
         // 與 package.json 同步，避免 semantic-release 升版後文件版本落後
         version: require('../package.json').version
     },
+    components: {
+        securitySchemes: {
+            bearerAuth: {
+                type: 'http',
+                scheme: 'bearer',
+                bearerFormat: 'JWT'
+            }
+        }
+    },
     paths: {
         // GET /：API 存活檢查
         '/': {
@@ -307,6 +316,67 @@ module.exports = {
                     }),
                     400: errorResponse('WRONG_PASSWORD / VALIDATION_ERROR / NO_PASSWORD_ACCOUNT'),
                     401: errorResponse('未登入（UNAUTHORIZED）')
+                }
+            }
+        },
+
+        // ===== 後台賽事爬蟲 =====
+        '/admin/crawl-jobs': {
+            post: {
+                tags: ['Admin Crawl'],
+                summary: '手動觸發賽事爬蟲並匯入 events table（僅管理者）',
+                description: '需攜帶有效的 ADMIN 角色 JWT。執行爬蟲抓取賽事並將封面圖存至 S3，新匯入賽事狀態一律為未審核 (PENDING)。',
+                security: [{ bearerAuth: [] }],
+                requestBody: {
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                properties: {
+                                    maxItems: {
+                                        type: 'integer',
+                                        default: 10,
+                                        minimum: 1,
+                                        maximum: 50,
+                                        description: '本次最多抓取並解析的詳細賽事筆數'
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    201: okResponse('爬蟲執行完成並匯入資料', {
+                        type: 'object',
+                        properties: {
+                            jobId: { type: 'string', nullable: true, example: '1' },
+                            status: { type: 'string', enum: ['RUNNING', 'SUCCESS', 'NO_NEW', 'FAILED'], example: 'SUCCESS' },
+                            summary: {
+                                type: 'object',
+                                properties: {
+                                    fetchedCount: { type: 'integer', example: 10 },
+                                    submittedCount: { type: 'integer', example: 8 },
+                                    skippedCount: { type: 'integer', example: 2 }
+                                }
+                            },
+                            insertedEvents: { type: 'array', items: { type: 'object' } },
+                            skippedEvents: { type: 'array', items: { type: 'object' } }
+                        }
+                    }),
+                    400: errorResponse('請求參數格式錯誤', {
+                        validationError: ['VALIDATION_ERROR', 'maxItems 必須為正整數']
+                    }),
+                    401: errorResponse('未提供或無效的 JWT 認證權杖', {
+                        unauthorized: ['UNAUTHORIZED', '未提供認證權杖，請先登入'],
+                        invalidToken: ['INVALID_TOKEN', '無效或已過期的認證權杖'],
+                        tokenRevoked: ['TOKEN_REVOKED', '認證權杖已失效，請重新登入']
+                    }),
+                    403: errorResponse('無權限（非 ADMIN 角色）', {
+                        forbidden: ['FORBIDDEN', '權限不足，只有 admin 才可以執行此操作']
+                    }),
+                    409: errorResponse('已有爬蟲任務正在執行中', {
+                        alreadyRunning: ['CRAWL_JOB_ALREADY_RUNNING', '已有爬蟲任務正在執行中，請稍後再試']
+                    })
                 }
             }
         },
