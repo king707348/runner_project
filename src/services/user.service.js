@@ -4,8 +4,8 @@
  */
 const { randomInt } = require('node:crypto');
 const AppError = require('../utils/app-error');
-const { isPositiveInteger } = require('../utils/validators');
-const { hashPassword, verifyPassword, isValidPassword } = require('../utils/password');
+const { isPositiveInteger, isValidPassword } = require('../utils/validators');
+const { hashPassword, comparePassword } = require('./auth.service');
 const { userRepository } = require('../repositories');
 
 /** 暱稱長度限制（與前端一致） */
@@ -80,7 +80,8 @@ async function changePassword(currentUser, { currentPassword, newPassword } = {}
   if (isPasswordlessAccount(user)) {
     throw new AppError('Google 會員沒有密碼', 400, 'NO_PASSWORD_ACCOUNT');
   }
-  if (!(await verifyPassword(currentPassword, user.passwordHash))) {
+  // 請求內容可能不是字串，先擋下以免 bcrypt 拋錯變成 500
+  if (typeof currentPassword !== 'string' || !(await comparePassword(currentPassword, user.passwordHash))) {
     throw new AppError('目前密碼不正確', 400, 'WRONG_PASSWORD');
   }
   if (!isValidPassword(newPassword)) {

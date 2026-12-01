@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { test, beforeEach } = require('node:test')
 const { userRepository } = require('../../src/repositories')
-const { hashPassword, verifyPassword } = require('../../src/utils/password')
+const { hashPassword, comparePassword: verifyPassword } = require('../../src/services/auth.service')
 const userService = require('../../src/services/user.service')
 
 // 假資料庫：以記憶體 Map 取代 repository，讓測試不需連線 PostgreSQL
