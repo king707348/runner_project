@@ -8,6 +8,15 @@ module.exports = {
         title: 'Runner Project API',
         version: '1.0.0'
     },
+    components: {
+        securitySchemes: {
+            bearerAuth: {
+                type: 'http',
+                scheme: 'bearer',
+                bearerFormat: 'JWT'
+            }
+        }
+    },
     paths: {
         // GET /：API 存活檢查
         '/': {
@@ -251,6 +260,100 @@ module.exports = {
                     },
                     500: {
                         description: 'Internal server error'
+                    }
+                }
+            }
+        },
+        // POST /admin/crawl-jobs：管理員手動觸發賽事爬蟲
+        '/admin/crawl-jobs': {
+            post: {
+                summary: '手動觸發賽事爬蟲並匯入 events table（僅管理者）',
+                description: '需攜帶有效的 ADMIN 角色 JWT。執行爬蟲抓取賽事並將封面圖存至 S3，新匯入賽事狀態一律為未審核 (PENDING)。',
+                security: [{ bearerAuth: [] }],
+                requestBody: {
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                properties: {
+                                    maxItems: {
+                                        type: 'integer',
+                                        default: 10,
+                                        minimum: 1,
+                                        maximum: 50,
+                                        description: '本次最多抓取並解析的詳細賽事筆數'
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    201: {
+                        description: '爬蟲執行完成並匯入資料',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: true },
+                                        data: {
+                                            type: 'object',
+                                            properties: {
+                                                jobId: { type: 'string', nullable: true, example: '1' },
+                                                status: { type: 'string', enum: ['RUNNING', 'SUCCESS', 'NO_NEW', 'FAILED'], example: 'SUCCESS' },
+                                                summary: {
+                                                    type: 'object',
+                                                    properties: {
+                                                        fetchedCount: { type: 'integer', example: 10 },
+                                                        submittedCount: { type: 'integer', example: 8 },
+                                                        skippedCount: { type: 'integer', example: 2 }
+                                                    }
+                                                },
+                                                insertedEvents: { type: 'array', items: { type: 'object' } },
+                                                skippedEvents: { type: 'array', items: { type: 'object' } }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    400: {
+                        description: '請求參數格式錯誤'
+                    },
+                    401: {
+                        description: '未提供或無效的 JWT 認證權杖'
+                    },
+                    403: {
+                        description: '無權限（非 ADMIN 角色）',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: false },
+                                        message: { type: 'string', example: '權限不足，只有 admin 才可以執行此操作' },
+                                        code: { type: 'string', example: 'FORBIDDEN' }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    409: {
+                        description: '已有爬蟲任務正在執行中',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: false },
+                                        message: { type: 'string', example: '已有爬蟲任務正在執行中，請稍後再試' },
+                                        code: { type: 'string', example: 'CRAWL_JOB_ALREADY_RUNNING' }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

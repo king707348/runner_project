@@ -19,7 +19,7 @@ async function resetDatabase() {
     await AppDataSource.dropDatabase();
     console.log('🧹 [Reset] 資料庫結構已清除！');
 
-    const migrations = await AppDataSource.runMigrations();
+    const migrations = await AppDataSource.runMigrations({ transaction: 'each' });
     console.log(`✅ [Reset] 成功執行 ${migrations.length} 個遷移檔案！`);
 
     await AppDataSource.destroy();
