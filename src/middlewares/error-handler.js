@@ -36,8 +36,7 @@ function errorHandler(err, req, res, next) {
   // 只有自行定義的 AppError 才回傳自訂訊息與 code，避免洩漏資料庫等內部錯誤代號
   const message = isAppError ? err.message : '請求格式錯誤';
   const code = (isAppError && err.code) || DEFAULT_CODES[statusCode] || 'BAD_REQUEST';
-  const fields = isAppError ? err.fields : undefined;
-  return fail(res, message, statusCode, code, fields);
+  return fail(res, message, statusCode, code);
 }
 
 module.exports = errorHandler;

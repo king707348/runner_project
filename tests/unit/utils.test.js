@@ -61,8 +61,6 @@ test('response.success / paginated / fail 格式', () => {
     assert.equal(err.statusCode, 404)
     assert.deepEqual(err.body, { success: false, error: { code: 'NOT_FOUND', message: '錯誤' } })
 
-    // 有欄位錯誤時帶 fields；未給 code 時預設為 ERROR
-    const withFields = fail(mockRes(), '欄位格式錯誤', 400, 'VALIDATION_ERROR', { nickname: '暱稱需為 2～20 字' })
-    assert.deepEqual(withFields.body.error.fields, { nickname: '暱稱需為 2～20 字' })
-    assert.equal(fail(mockRes(), 'x').body.error.code, 'ERROR')
+    // 未給 code 時預設為 ERROR；不再帶 fields
+    assert.deepEqual(fail(mockRes(), 'x').body, { success: false, error: { code: 'ERROR', message: 'x' } })
 })

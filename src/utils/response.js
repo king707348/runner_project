@@ -2,7 +2,7 @@
  * 統一回覆格式。
  *
  * 成功：{ success: true, data, meta? }（data 的欄位名稱一律轉成 camelCase）
- * 失敗：{ success: false, error: { code, message, fields? } }（對齊前端 ApiErrorBody）
+ * 失敗：{ success: false, error: { code, message } }（對齊前端 ApiErrorBody）
  *
  * 賽事列表等需要分頁的 API，從資料庫取完資料後，請呼叫 paginated()。
  */
@@ -43,12 +43,9 @@ function paginated(res, data, { page, pageSize, total }) {
  * @param {string} message 錯誤訊息
  * @param {number} [statusCode=400]
  * @param {string} [code='ERROR'] 錯誤代碼
- * @param {Record<string, string>} [fields] 各欄位的錯誤訊息，表單驗證失敗時使用
  */
-function fail(res, message, statusCode = 400, code = 'ERROR', fields) {
-  const error = { code, message };
-  if (fields && Object.keys(fields).length > 0) error.fields = fields;
-  return res.status(statusCode).json({ success: false, error });
+function fail(res, message, statusCode = 400, code = 'ERROR') {
+  return res.status(statusCode).json({ success: false, error: { code, message } });
 }
 
 module.exports = { success, paginated, fail };

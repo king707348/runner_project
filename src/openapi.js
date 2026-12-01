@@ -319,7 +319,7 @@ module.exports = {
                         type: 'object',
                         properties: { id: { type: 'integer', example: 1 }, nickname: { type: 'string', example: '新暱稱' } }
                     }),
-                    400: errorResponse('暱稱長度不符（VALIDATION_ERROR，fields.nickname）'),
+                    400: errorResponse('暱稱長度不符（VALIDATION_ERROR）'),
                     401: errorResponse('未登入（UNAUTHORIZED）')
                 }
             },
@@ -419,12 +419,7 @@ module.exports = {
                         type: 'object',
                         properties: {
                             code: { type: 'string', example: 'VALIDATION_ERROR' },
-                            message: { type: 'string', example: '欄位格式錯誤' },
-                            fields: {
-                                type: 'object',
-                                additionalProperties: { type: 'string' },
-                                example: { nickname: '暱稱需為 2～20 字' }
-                            }
+                            message: { type: 'string', example: '暱稱需為 2～20 字' }
                         }
                     }
                 }
