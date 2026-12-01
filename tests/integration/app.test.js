@@ -86,14 +86,14 @@ test('GET /api-docs.json exposes the documented API paths', async () => {
         Object.keys(spec.paths['/auth/register'].post.responses[201].content['application/json'].schema.properties.data.properties),
         ['id', 'email', 'nickname']
     )
-    // 錯誤回應需與實際格式一致：{ success: false, error: { code, message } }
+    // 錯誤回應需與實際格式一致：{ success: false, message, code? }
     const registerError = spec.paths['/auth/register'].post.responses[400].content['application/json']
     assert.equal(registerError.schema.$ref, '#/components/schemas/ErrorBody')
-    assert.equal(registerError.examples.googleAccount.value.error.code, 'GOOGLE_ACCOUNT')
+    assert.equal(registerError.examples.googleAccount.value.code, 'GOOGLE_ACCOUNT')
     const loginError = spec.paths['/auth/login'].post.responses[401].content['application/json']
     assert.equal(loginError.schema.$ref, '#/components/schemas/ErrorBody')
-    assert.equal(loginError.examples.googleAccount.value.error.code, 'GOOGLE_ACCOUNT')
-    assert.deepEqual(Object.keys(spec.components.schemas.ErrorBody.properties.error.properties), ['code', 'message'])
+    assert.equal(loginError.examples.googleAccount.value.code, 'GOOGLE_ACCOUNT')
+    assert.deepEqual(Object.keys(spec.components.schemas.ErrorBody.properties), ['success', 'message', 'code'])
 })
 
 test('GET /api-docs serves the Swagger UI', async () => {
@@ -110,7 +110,7 @@ test('未定義的路徑回傳統一格式的 404', async () => {
     assert.equal(response.status, 404)
     assert.deepEqual(await response.json(), {
         success: false,
-        error: { code: 'NOT_FOUND', message: '找不到路徑 GET /not-exist' }
+        message: '找不到路徑 GET /not-exist', code: 'NOT_FOUND'
     })
 })
 
@@ -124,7 +124,7 @@ test('JSON 格式錯誤回傳統一格式的 400', async () => {
 
     assert.equal(response.status, 400)
     assert.equal(body.success, false)
-    assert.equal(body.error.code, 'BAD_REQUEST')
+    assert.equal(body.code, 'BAD_REQUEST')
 })
 
 test('未帶 token 呼叫需登入的 API 回傳 401', async () => {
@@ -132,7 +132,7 @@ test('未帶 token 呼叫需登入的 API 回傳 401', async () => {
     const body = await response.json()
 
     assert.equal(response.status, 401)
-    assert.equal(body.error.code, 'UNAUTHORIZED')
+    assert.equal(body.code, 'UNAUTHORIZED')
 })
 
 test('token 格式錯誤回傳 401', async () => {
@@ -141,7 +141,7 @@ test('token 格式錯誤回傳 401', async () => {
     })
 
     assert.equal(response.status, 401)
-    assert.equal((await response.json()).error.code, 'UNAUTHORIZED')
+    assert.equal((await response.json()).code, 'INVALID_TOKEN')
 })
 
 // 驗證 request id：未帶入時自動產生；有帶入時沿用

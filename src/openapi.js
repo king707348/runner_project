@@ -40,7 +40,7 @@ function errorResponse(description, examples) {
         media.examples = Object.fromEntries(
             Object.entries(examples).map(([name, [code, message]]) => [
                 name,
-                { value: { success: false, error: { code, message } } }
+                { value: { success: false, message, code } }
             ])
         )
     }
@@ -53,15 +53,6 @@ module.exports = {
         title: 'Runner Project API',
         // 與 package.json 同步，避免 semantic-release 升版後文件版本落後
         version: require('../package.json').version
-    },
-    components: {
-        securitySchemes: {
-            bearerAuth: {
-                type: 'http',
-                scheme: 'bearer',
-                bearerFormat: 'JWT'
-            }
-        }
     },
     paths: {
         // GET /：API 存活檢查
@@ -435,13 +426,8 @@ module.exports = {
                 type: 'object',
                 properties: {
                     success: { type: 'boolean', example: false },
-                    error: {
-                        type: 'object',
-                        properties: {
-                            code: { type: 'string', example: 'VALIDATION_ERROR' },
-                            message: { type: 'string', example: '暱稱需為 2～20 字' }
-                        }
-                    }
+                    message: { type: 'string', example: '暱稱需為 2～20 字' },
+                    code: { type: 'string', example: 'VALIDATION_ERROR' }
                 }
             }
         }

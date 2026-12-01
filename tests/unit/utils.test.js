@@ -59,8 +59,8 @@ test('response.success / paginated / fail 格式', () => {
 
     const err = fail(mockRes(), '錯誤', 404, 'NOT_FOUND')
     assert.equal(err.statusCode, 404)
-    assert.deepEqual(err.body, { success: false, error: { code: 'NOT_FOUND', message: '錯誤' } })
+    assert.deepEqual(err.body, { success: false, message: '錯誤', code: 'NOT_FOUND' })
 
     // 未給 code 時預設為 ERROR；不再帶 fields
-    assert.deepEqual(fail(mockRes(), 'x').body, { success: false, error: { code: 'ERROR', message: 'x' } })
+    assert.deepEqual(fail(mockRes(), 'x').body, { success: false, message: 'x' })
 })

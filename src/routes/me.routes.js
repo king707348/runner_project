@@ -2,7 +2,7 @@
  * 目前登入者相關 API（/me）。
  */
 const express = require('express');
-const { requireUser } = require('../middlewares/auth');
+const { requireUser } = require('../middlewares/auth.middleware');
 const meController = require('../controllers/me.controller');
 
 const router = express.Router();
