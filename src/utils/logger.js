@@ -13,8 +13,8 @@ const LOG_DIR = process.env.LOG_DIR ?? path.resolve(__dirname, '../../logs');
 /** log 檔案保留天數 */
 const LOG_RETENTION_DAYS = 7;
 
-/** 每小時一個檔案，保留 7 天 = 168 個已輪替檔案（另加 1 個正在寫入的檔案） */
-const LOG_RETENTION_FILE_COUNT = LOG_RETENTION_DAYS * 24;
+/** 每小時一個檔案；pino-roll 的 count 包含寫入中的檔案，所以 7 天 = 168 + 1 個檔案 */
+const LOG_RETENTION_FILE_COUNT = LOG_RETENTION_DAYS * 24 + 1;
 
 /**
  * 輸出到檔案的 transport：每小時輪替、只保留 7 天。
