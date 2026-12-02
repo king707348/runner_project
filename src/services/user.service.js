@@ -4,13 +4,19 @@
  */
 const { randomInt } = require('node:crypto');
 const AppError = require('../utils/app-error');
-const { isPositiveInteger, isValidPassword } = require('../utils/validators');
+const {
+  isPositiveInteger,
+  isValidPassword,
+  isValidNickname,
+  NICKNAME_MIN_LENGTH,
+  NICKNAME_MAX_LENGTH,
+} = require('../utils/validators');
 const { hashPassword, comparePassword } = require('./auth.service');
 const { userRepository } = require('../repositories');
+const { toPublicUser } = require('../mappers/user.mapper');
 
-/** 暱稱長度限制（與前端一致） */
-const NICKNAME_MIN_LENGTH = 2;
-const NICKNAME_MAX_LENGTH = 20;
+/** 由資料庫遞增 tokenVersion，避免同時更新時互相覆蓋（TypeORM 以函式表示原生 SQL） */
+const INCREMENT_TOKEN_VERSION = () => 'token_version + 1';
 
 /** 臨時密碼字元集：排除 0/O、1/l/I 等容易看錯的字元 */
 const TEMP_PASSWORD_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -49,11 +55,10 @@ function generateTempPassword() {
  * 修改自己的暱稱。
  * @param {object} currentUser 目前登入者（req.user）
  * @param {*} nickname 新暱稱
- * @returns {Promise<{ id: number, nickname: string }>}
+ * @returns {Promise<object>} 更新後的完整 User（toPublicUser 格式）
  */
 async function updateNickname(currentUser, nickname) {
-  const trimmed = typeof nickname === 'string' ? nickname.trim() : '';
-  if (trimmed.length < NICKNAME_MIN_LENGTH || trimmed.length > NICKNAME_MAX_LENGTH) {
+  if (!isValidNickname(nickname)) {
     throw new AppError(
       `暱稱需為 ${NICKNAME_MIN_LENGTH}～${NICKNAME_MAX_LENGTH} 字`,
       400,
@@ -61,8 +66,8 @@ async function updateNickname(currentUser, nickname) {
     );
   }
 
-  await userRepository.updateUser(currentUser.id, { nickname: trimmed });
-  return { id: Number(currentUser.id), nickname: trimmed };
+  const updated = await userRepository.updateUser(currentUser.id, { nickname: nickname.trim() });
+  return toPublicUser(updated);
 }
 
 /**
@@ -94,7 +99,7 @@ async function changePassword(currentUser, { currentPassword, newPassword } = {}
   return userRepository.updateUser(user.id, {
     passwordHash: await hashPassword(newPassword),
     mustChangePassword: false,
-    tokenVersion: user.tokenVersion + 1,
+    tokenVersion: INCREMENT_TOKEN_VERSION,
   });
 }
 
@@ -130,7 +135,7 @@ async function issueTempPassword(targetUserId) {
   await userRepository.updateUser(user.id, {
     passwordHash: await hashPassword(tempPassword),
     mustChangePassword: true,
-    tokenVersion: user.tokenVersion + 1,
+    tokenVersion: INCREMENT_TOKEN_VERSION,
   });
 
   // 臨時密碼只在這次回應出現一次，資料庫只存雜湊

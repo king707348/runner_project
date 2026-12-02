@@ -8,7 +8,12 @@ const userService = require('../../src/services/user.service')
 const db = new Map()
 userRepository.findUserWithPasswordById = async (id) => (db.has(String(id)) ? { ...db.get(String(id)) } : null)
 userRepository.updateUser = async (id, fields) => {
-    const updated = { ...db.get(String(id)), ...fields }
+    const current = db.get(String(id))
+    // 欄位值為函式代表原生 SQL（例如 'token_version + 1'），這裡以「原值 + 1」模擬
+    const applied = Object.fromEntries(
+        Object.entries(fields).map(([key, value]) => [key, typeof value === 'function' ? current[key] + 1 : value]),
+    )
+    const updated = { ...current, ...applied }
     db.set(String(id), updated)
     return updated
 }
@@ -27,9 +32,12 @@ beforeEach(async () => {
     db.set('3', { id: '3', nickname: 'Google 會員', role: 'USER', authProvider: 'GOOGLE', passwordHash: null, tokenVersion: 1, mustChangePassword: false })
 })
 
-test('updateNickname：去除前後空白後儲存', async () => {
+test('updateNickname：去除前後空白後儲存，並回傳完整 User', async () => {
     const result = await userService.updateNickname({ id: '1' }, '  新暱稱  ')
-    assert.deepEqual(result, { id: 1, nickname: '新暱稱' })
+    assert.equal(result.id, 1)
+    assert.equal(result.nickname, '新暱稱')
+    assert.equal(result.role, 'USER')
+    assert.equal(Object.hasOwn(result, 'passwordHash'), false)
     assert.equal(db.get('1').nickname, '新暱稱')
 })
 

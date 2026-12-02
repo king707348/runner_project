@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken')
 const AppError = require('../utils/app-error')
 const logger = require('../utils/logger')
 const { userRepository } = require('../repositories')
+const { toPublicUser } = require('../mappers/user.mapper')
 
 const GOOGLE_DOMAINS = ['gmail.com', 'googlemail.com']
 
@@ -102,14 +103,8 @@ async function login({ email, password }) {
     return {
         message: 'Login successful',
         token,
-        user: {
-            nickname: user.nickname,
-            email: user.email,
-            role: user.role,
-            hasOauth: user.hasOauth,
-            mustChangePassword: user.mustChangePassword,
-            createdAt: user.createdAt,
-        },
+        // 與 /me 回傳相同的 User 格式
+        user: toPublicUser(user),
     }
 }
 

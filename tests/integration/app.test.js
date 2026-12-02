@@ -82,9 +82,14 @@ test('GET /api-docs.json exposes the documented API paths', async () => {
         'password'
     ])
     assert.ok(spec.paths['/auth/register'].post.responses[201])
-    assert.deepEqual(
-        Object.keys(spec.paths['/auth/register'].post.responses[201].content['application/json'].schema.properties.data.properties),
-        ['id', 'email', 'nickname']
+    // 註冊、登入、/me 回傳同一個 User 格式
+    assert.equal(
+        spec.paths['/auth/register'].post.responses[201].content['application/json'].schema.properties.data.$ref,
+        '#/components/schemas/User'
+    )
+    assert.equal(
+        spec.paths['/auth/login'].post.responses[200].content['application/json'].schema.properties.data.properties.user.$ref,
+        '#/components/schemas/User'
     )
     // 錯誤回應需與實際格式一致：{ success: false, message, code? }
     const registerError = spec.paths['/auth/register'].post.responses[400].content['application/json']

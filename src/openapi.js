@@ -129,7 +129,7 @@ module.exports = {
                                 required: ['email', 'nickname', 'password'],
                                 properties: {
                                     email: { type: 'string', format: 'email', example: 'runner@example.com' },
-                                    nickname: { type: 'string', example: 'Runner' },
+                                    nickname: { type: 'string', example: 'Runner', description: '去除前後空白後 2～20 字' },
                                     password: {
                                         type: 'string',
                                         format: 'password',
@@ -152,14 +152,7 @@ module.exports = {
                                     type: 'object',
                                     properties: {
                                         success: { type: 'boolean', example: true },
-                                        data: {
-                                            type: 'object',
-                                            properties: {
-                                                id: { type: 'string', example: '1' },
-                                                email: { type: 'string', example: 'runner@example.com' },
-                                                nickname: { type: 'string', example: 'Runner' }
-                                            }
-                                        }
+                                        data: { $ref: '#/components/schemas/User' }
                                     }
                                 }
                             }
@@ -167,6 +160,7 @@ module.exports = {
                     },
                     400: errorResponse('Missing required fields, invalid registration data, or Gmail address', {
                         validationError: ['VALIDATION_ERROR', 'email、nickname、password 為必填'],
+                        invalidNickname: ['VALIDATION_ERROR', '暱稱需為 2～20 字'],
                         googleAccount: ['GOOGLE_ACCOUNT', '此為 Gmail 帳號，請使用 Google 登入'],
                         invalidPassword: ['INVALID_PASSWORD', '密碼需為 8～72 字，且至少包含一個英文字母與一個數字']
                     }),
@@ -211,18 +205,7 @@ module.exports = {
                                             properties: {
                                                 message: { type: 'string', example: 'Login successful' },
                                                 token: { type: 'string', example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...' },
-                                                user: {
-                                                    type: 'object',
-                                                    required: ['nickname', 'email', 'role', 'hasOauth', 'mustChangePassword', 'createdAt'],
-                                                    properties: {
-                                                        nickname: { type: 'string', example: 'Runner' },
-                                                        email: { type: 'string', format: 'email', example: 'runner@example.com' },
-                                                        role: { type: 'string', enum: ['USER', 'ADMIN'], example: 'USER' },
-                                                        hasOauth: { type: 'boolean', example: false },
-                                                        mustChangePassword: { type: 'boolean', example: false },
-                                                        createdAt: { type: 'string', format: 'date-time', example: '2026-11-26T08:00:00.000Z' }
-                                                    }
-                                                }
+                                                user: { $ref: '#/components/schemas/User' }
                                             }
                                         }
                                     }
@@ -265,10 +248,7 @@ module.exports = {
                     properties: { nickname: { type: 'string', example: '新暱稱', description: '去除前後空白後 2～20 字' } }
                 }),
                 responses: {
-                    200: okResponse('成功', {
-                        type: 'object',
-                        properties: { id: { type: 'integer', example: 1 }, nickname: { type: 'string', example: '新暱稱' } }
-                    }),
+                    200: okResponse('成功，回傳更新後的完整 User', { $ref: '#/components/schemas/User' }),
                     400: errorResponse('暱稱長度不符（VALIDATION_ERROR）'),
                     401: errorResponse('未登入（UNAUTHORIZED）')
                 }
