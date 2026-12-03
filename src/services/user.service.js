@@ -1,22 +1,27 @@
 /**
- * 會員相關商業邏輯：修改暱稱、修改密碼、刪除帳號、管理員產生臨時密碼。
+ * 會員相關商業邏輯：修改暱稱、修改密碼、刪除帳號、管理員產生臨時密碼、後台會員列表與變更角色。
  * 規則與前端 mock（runner_frontend/src/mock/adapter.ts）一致。
  */
 const { randomInt } = require('node:crypto');
 const AppError = require('../utils/app-error');
+const logger = require('../utils/logger');
 const {
   isPositiveInteger,
   isValidPassword,
   isValidNickname,
   NICKNAME_MIN_LENGTH,
   NICKNAME_MAX_LENGTH,
+  parsePagination,
 } = require('../utils/validators');
 const { hashPassword, comparePassword } = require('./auth.service');
 const { userRepository } = require('../repositories');
-const { toPublicUser } = require('../mappers/user.mapper');
+const { toPublicUser, toAdminUserRow } = require('../mappers/user.mapper');
 
 /** 由資料庫遞增 tokenVersion，避免同時更新時互相覆蓋（TypeORM 以函式表示原生 SQL） */
 const INCREMENT_TOKEN_VERSION = () => 'token_version + 1';
+
+/** 會員角色可用值 */
+const ROLES = ['USER', 'ADMIN'];
 
 /** 臨時密碼字元集：排除 0/O、1/l/I 等容易看錯的字元 */
 const TEMP_PASSWORD_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -142,10 +147,83 @@ async function issueTempPassword(targetUserId) {
   return { userId: Number(user.id), nickname: user.nickname, tempPassword };
 }
 
+/**
+ * A25 後台會員列表：依關鍵字、角色篩選並分頁，同時回傳各角色筆數。
+ * @param {object} currentUser 目前登入的管理員（req.user），用來標示 isSelf
+ * @param {object} query request query（keyword、role、page、pageSize）
+ * @returns {Promise<{
+ *   rows: object[], pagination: { page: number, pageSize: number, total: number },
+ *   roleCounts: { ALL: number, USER: number, ADMIN: number }
+ * }>}
+ */
+async function listUsers(currentUser, query = {}) {
+  const { role } = query;
+  // 空字串視為沒帶篩選（前端或手動網址可能帶 role=）
+  if (role !== undefined && role !== '' && !ROLES.includes(role)) {
+    throw new AppError('角色值無效', 400, 'VALIDATION_ERROR');
+  }
+  const keyword = typeof query.keyword === 'string' && query.keyword.trim() ? query.keyword.trim() : undefined;
+  const { page, pageSize, offset } = parsePagination(query, { defaultPageSize: 8, maxPageSize: 50 });
+
+  const [[users, total], counts] = await Promise.all([
+    userRepository.findAdminUsers({ keyword, role: role || undefined, limit: pageSize, offset }),
+    userRepository.countUsersByRole({ keyword }),
+  ]);
+
+  return {
+    rows: users.map((user) => toAdminUserRow(user, currentUser.id)),
+    pagination: { page, pageSize, total },
+    // roleCounts 不套用角色篩選，切換角色分頁籤時數字才一致
+    roleCounts: { ALL: counts.USER + counts.ADMIN, ...counts },
+  };
+}
+
+/**
+ * A26 管理員變更會員角色（USER ↔ ADMIN）。
+ * 不可修改自己；降級時至少保留 1 位管理員。角色由 authenticate 每次從 DB 讀取，變更後立即生效。
+ * @param {object} currentUser 目前登入的管理員（req.user）
+ * @param {*} targetUserId 路由參數中的會員 id
+ * @param {*} role 新角色
+ * @returns {Promise<{ id: number, role: 'USER'|'ADMIN' }>}
+ */
+async function changeUserRole(currentUser, targetUserId, role) {
+  const user = isPositiveInteger(targetUserId) ? await userRepository.findUserById(targetUserId) : null;
+  if (!user) {
+    throw new AppError('找不到此會員', 404, 'NOT_FOUND');
+  }
+  if (!ROLES.includes(role)) {
+    throw new AppError('角色值無效', 400, 'VALIDATION_ERROR');
+  }
+  if (Number(user.id) === Number(currentUser.id)) {
+    throw new AppError('不能修改自己的角色', 403, 'CANNOT_MODIFY_SELF');
+  }
+
+  const result = { id: Number(user.id), role };
+  // 角色沒變就不寫入（冪等）
+  if (user.role === role) {
+    return result;
+  }
+
+  if (role === 'ADMIN') {
+    await userRepository.updateUser(user.id, { role });
+  } else if (!(await userRepository.demoteAdminIfNotLast(user.id))) {
+    throw new AppError('至少需保留 1 位管理員', 409, 'LAST_ADMIN');
+  }
+
+  // users 表沒有操作者欄位，以 log 記錄誰在何時變更了誰的角色
+  logger.info(
+    { operatorId: Number(currentUser.id), targetUserId: result.id, from: user.role, to: role },
+    '管理員變更會員角色',
+  );
+  return result;
+}
+
 module.exports = {
   updateNickname,
   changePassword,
   deleteOwnAccount,
   issueTempPassword,
   generateTempPassword,
+  listUsers,
+  changeUserRole,
 };
