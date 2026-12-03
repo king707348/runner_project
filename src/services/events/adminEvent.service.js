@@ -1,5 +1,6 @@
+const { randomUUID } = require('node:crypto');
 const { eventRepository } = require('../../repositories/event.repository');
-const { s3StorageService } = require('../storage/s3.service');
+const { s3StorageService, inferExtension } = require('../storage/s3.service');
 const { EventSchema } = require('../../../db/entities');
 const AppError = require('../../utils/app-error');
 const {
@@ -33,6 +34,11 @@ const STATUS_TRANSITIONS = {
 
 // A21 可指定的目標狀態
 const TARGET_STATUSES = ['PUBLISHED', 'REJECTED', 'CLOSED'];
+
+// 封面上傳限制：只收 JPG / PNG、最大 5MB，上傳網址 300 秒後失效
+const COVER_CONTENT_TYPES = ['image/jpeg', 'image/png'];
+const COVER_MAX_BYTES = 5 * 1024 * 1024;
+const COVER_UPLOAD_EXPIRES_IN = 300;
 
 // 文字欄位：[欄位, 中文名稱, DB 長度上限]，順序即檢查順序
 const TEXT_LENGTH_LIMITS = [
@@ -316,6 +322,30 @@ class AdminEventService {
       throw new AppError('找不到此賽事', 404, 'NOT_FOUND');
     }
     return null;
+  }
+
+  /**
+   * A23 取得封面圖 S3 預簽名上傳網址；前端拿到後直接 PUT 檔案，再把 fileUrl 填進 A19 / A20 的 coverUrl。
+   * @param {{fileName?: *, contentType?: *, fileSize?: *}} body request body
+   * @returns {Promise<{uploadUrl: string, fileUrl: string, expiresIn: number}>}
+   */
+  async createCoverUploadUrl({ fileName, contentType, fileSize } = {}) {
+    if (!isNonEmptyString(fileName)) throwValidation('請提供檔案名稱');
+    if (!COVER_CONTENT_TYPES.includes(contentType)) throwValidation('僅支援 JPG 或 PNG 圖片');
+    if (!isPositiveInteger(fileSize) || Number(fileSize) > COVER_MAX_BYTES) {
+      throwValidation('圖片大小不可超過 5MB');
+    }
+
+    // 依台灣時區年月分資料夾，檔名用 UUID 避免覆蓋
+    const [year, month] = this.todayFn().split('-');
+    const key = `covers/${year}/${month}/${randomUUID()}.${inferExtension(contentType)}`;
+    const { uploadUrl, fileUrl } = await this.s3Service.createPresignedUploadUrl({
+      key,
+      contentType,
+      contentLength: Number(fileSize),
+      expiresIn: COVER_UPLOAD_EXPIRES_IN,
+    });
+    return { uploadUrl, fileUrl, expiresIn: COVER_UPLOAD_EXPIRES_IN };
   }
 }
 

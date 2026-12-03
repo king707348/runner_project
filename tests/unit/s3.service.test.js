@@ -126,3 +126,27 @@ test('S3StorageService falls back to original URL when S3 send throws', async ()
   const result = await service.uploadImageFromUrl(original);
   assert.equal(result, original);
 });
+
+test('createPresignedUploadUrl 產生 300 秒有效的上傳網址與公開網址（離線簽章）', async () => {
+  const service = new S3StorageService({
+    config: { accessKeyId: 'AKIATEST', secretAccessKey: 'secret', region: 'ap-northeast-1', bucket: 'pacer-test' },
+  });
+  const result = await service.createPresignedUploadUrl({
+    key: 'covers/2026/12/a.jpg',
+    contentType: 'image/jpeg',
+    contentLength: 1000,
+  });
+  assert.match(result.uploadUrl, /^https:\/\/pacer-test\.s3\.ap-northeast-1\.amazonaws\.com\/covers\/2026\/12\/a\.jpg\?/);
+  assert.match(result.uploadUrl, /X-Amz-Expires=300/);
+  assert.equal(result.fileUrl, 'https://pacer-test.s3.ap-northeast-1.amazonaws.com/covers/2026/12/a.jpg');
+});
+
+test('createPresignedUploadUrl 在 S3 設定不完整時丟出錯誤', async () => {
+  const service = new S3StorageService({
+    config: { accessKeyId: 'AKIATEST', secretAccessKey: 'secret', region: 'ap-northeast-1', bucket: '' },
+  });
+  await assert.rejects(
+    () => service.createPresignedUploadUrl({ key: 'covers/a.jpg', contentType: 'image/jpeg', contentLength: 1 }),
+    /AWS S3 尚未設定完整環境變數/,
+  );
+});

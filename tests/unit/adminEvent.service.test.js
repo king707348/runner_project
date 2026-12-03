@@ -352,3 +352,46 @@ test('cancelEvent：已取消或被搶先取消回 404', async () => {
   eventRepo.updateEventStatusIf = async () => false;
   await assertAppError(() => service.cancelEvent('2', OPERATOR), 404, 'NOT_FOUND');
 });
+
+// ===== createCoverUploadUrl（A23）=====
+
+/** 建立記錄收到參數的假 s3Service */
+function createFakeS3() {
+  return {
+    received: null,
+    async createPresignedUploadUrl(params) {
+      this.received = params;
+      return { uploadUrl: `https://upload/${params.key}`, fileUrl: `https://file/${params.key}` };
+    },
+  };
+}
+
+test('createCoverUploadUrl：依年月與 UUID 產生 key，回傳 300 秒有效網址', async () => {
+  const s3Service = createFakeS3();
+  const service = new AdminEventService({ eventRepo: createFakeEventRepo(), s3Service, todayFn: () => '2026-12-03' });
+  const result = await service.createCoverUploadUrl({ fileName: 'cover.png', contentType: 'image/png', fileSize: 2048 });
+
+  assert.match(s3Service.received.key, /^covers\/2026\/12\/[0-9a-f-]{36}\.png$/);
+  assert.equal(s3Service.received.contentType, 'image/png');
+  assert.equal(s3Service.received.contentLength, 2048);
+  assert.equal(result.expiresIn, 300);
+  assert.equal(result.fileUrl, `https://file/${s3Service.received.key}`);
+  assert.equal(result.uploadUrl, `https://upload/${s3Service.received.key}`);
+});
+
+test('createCoverUploadUrl：檔名、類型、大小不符回 400', async () => {
+  const service = new AdminEventService({ eventRepo: createFakeEventRepo(), s3Service: createFakeS3() });
+  const base = { fileName: 'cover.jpg', contentType: 'image/jpeg', fileSize: 1000 };
+  const cases = [
+    [{ fileName: '' }, '請提供檔案名稱'],
+    [{ contentType: 'image/gif' }, '僅支援 JPG 或 PNG 圖片'],
+    [{ fileSize: 5 * 1024 * 1024 + 1 }, '圖片大小不可超過 5MB'],
+    [{ fileSize: 0 }, '圖片大小不可超過 5MB'],
+  ];
+  for (const [overrides, message] of cases) {
+    await assertAppError(() => service.createCoverUploadUrl({ ...base, ...overrides }), 400, 'VALIDATION_ERROR', message);
+  }
+  // 剛好 5MB 可以通過
+  const ok = await service.createCoverUploadUrl({ ...base, fileSize: 5 * 1024 * 1024 });
+  assert.equal(ok.expiresIn, 300);
+});
