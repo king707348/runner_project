@@ -41,4 +41,4 @@ function toPublicUser(user) {
   };
 }
 
-module.exports = { toPublicUser };
+module.exports = { toPublicUser, toIsoString };
