@@ -5,10 +5,108 @@ const logger = require('../utils/logger')
 const { userRepository } = require('../repositories')
 
 const GOOGLE_DOMAINS = ['gmail.com', 'googlemail.com']
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
+const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo'
 
 function isGoogleEmail(email) {
     const emailDomain = email.split('@')[1]
     return GOOGLE_DOMAINS.includes(emailDomain)
+}
+
+function createLoginResult(user) {
+    const token = jwt.sign({
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        tokenVersion: user.tokenVersion,
+    }, process.env.JWT_SECRET, {
+        expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+    })
+
+    return {
+        message: 'Login successful',
+        token,
+        user: {
+            nickname: user.nickname,
+            email: user.email,
+            role: user.role,
+            hasOauth: user.hasOauth,
+            mustChangePassword: user.mustChangePassword,
+            createdAt: user.createdAt,
+        },
+    }
+}
+
+async function exchangeGoogleCode(code, redirectUri) {
+    const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret } = process.env
+    if (!clientId || !clientSecret) {
+        throw new AppError('Google 登入尚未設定', 503, 'GOOGLE_AUTH_NOT_CONFIGURED')
+    }
+
+    const tokenBody = new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+    })
+
+    let tokenResponse
+    try {
+        tokenResponse = await fetch(GOOGLE_TOKEN_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: tokenBody,
+        })
+    } catch {
+        throw new AppError('無法連線至 Google，請稍後再試', 502, 'GOOGLE_AUTH_UNAVAILABLE')
+    }
+
+    let tokenData
+    try {
+        tokenData = await tokenResponse.json()
+    } catch {
+        throw new AppError('Google 授權回應無效', 502, 'GOOGLE_AUTH_INVALID_RESPONSE')
+    }
+    if (!tokenResponse.ok || !tokenData.access_token) {
+        throw new AppError('Google 授權碼無效或已過期', 401, 'GOOGLE_AUTH_FAILED')
+    }
+
+    let profileResponse
+    try {
+        profileResponse = await fetch(GOOGLE_USERINFO_URL, {
+            headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        })
+    } catch {
+        throw new AppError('無法連線至 Google，請稍後再試', 502, 'GOOGLE_AUTH_UNAVAILABLE')
+    }
+
+    let profile
+    try {
+        profile = await profileResponse.json()
+    } catch {
+        throw new AppError('Google 使用者資料回應無效', 502, 'GOOGLE_AUTH_INVALID_RESPONSE')
+    }
+    if (!profileResponse.ok
+        || typeof profile.sub !== 'string'
+        || typeof profile.email !== 'string'
+        || profile.email_verified !== true) {
+        throw new AppError('Google 帳號未提供已驗證的 Email', 401, 'GOOGLE_EMAIL_NOT_VERIFIED')
+    }
+
+    const email = profile.email.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new AppError('Google 帳號 Email 格式不正確', 401, 'GOOGLE_PROFILE_INVALID')
+    }
+
+    const fallbackNickname = email.split('@')[0]
+    return {
+        id: profile.sub,
+        email,
+        nickname: (typeof profile.name === 'string' && profile.name.trim()
+            ? profile.name.trim()
+            : fallbackNickname).slice(0, 50),
+    }
 }
 
 async function register({ email, nickname, password }) {
@@ -62,27 +160,83 @@ async function login({ email, password }) {
         throw new AppError('帳號或密碼錯誤', 401, 'INVALID_CREDENTIALS')
     }
 
-    const token = jwt.sign({
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        tokenVersion: user.tokenVersion,
-    }, process.env.JWT_SECRET, {
-        expiresIn: process.env.JWT_EXPIRES_IN || '7d',
-    })
+    return createLoginResult(user)
+}
+
+async function loginWithGoogle({ code, redirectUri }) {
+    const googleProfile = await exchangeGoogleCode(code, redirectUri)
+    let user = await userRepository.findUserByOAuth('GOOGLE', googleProfile.id)
+
+    if (!user) {
+        const existingEmailUser = await userRepository.findUserByEmail(googleProfile.email)
+        if (existingEmailUser) {
+            throw new AppError('此 Email 已註冊，請先登入後綁定 Google 帳號', 409, 'GOOGLE_BIND_REQUIRED')
+        }
+
+        try {
+            user = await userRepository.createUser({
+                email: googleProfile.email,
+                nickname: googleProfile.nickname,
+                passwordHash: null,
+                role: 'USER',
+                authProvider: 'GOOGLE',
+                hasOauth: true,
+                oauthProvider: 'GOOGLE',
+                oauthId: googleProfile.id,
+                oauthEmail: googleProfile.email,
+            })
+        } catch (error) {
+            if (error?.driverError?.code !== '23505') {
+                throw error
+            }
+            user = await userRepository.findUserByOAuth('GOOGLE', googleProfile.id)
+            if (!user) {
+                throw new AppError('此 Email 已註冊，請先登入後綁定 Google 帳號', 409, 'GOOGLE_BIND_REQUIRED')
+            }
+        }
+    }
+
+    return createLoginResult(user)
+}
+
+async function bindGoogleAccount({ userId, code, redirectUri }) {
+    const googleProfile = await exchangeGoogleCode(code, redirectUri)
+    const [user, existingOAuthUser] = await Promise.all([
+        userRepository.findUserById(userId),
+        userRepository.findUserByOAuth('GOOGLE', googleProfile.id),
+    ])
+
+    if (!user) {
+        throw new AppError('使用者不存在或已被停用', 401, 'UNAUTHORIZED')
+    }
+    if (existingOAuthUser && String(existingOAuthUser.id) !== String(user.id)) {
+        throw new AppError('此 Google 帳號已綁定其他使用者', 409, 'GOOGLE_ACCOUNT_EXISTS')
+    }
+    if (user.hasOauth && (user.oauthProvider !== 'GOOGLE' || user.oauthId !== googleProfile.id)) {
+        throw new AppError('此帳號已綁定其他第三方登入帳號', 409, 'OAUTH_ACCOUNT_EXISTS')
+    }
+
+    let updatedUser
+    try {
+        updatedUser = await userRepository.updateUser(user.id, {
+            hasOauth: true,
+            oauthProvider: 'GOOGLE',
+            oauthId: googleProfile.id,
+            oauthEmail: googleProfile.email,
+        })
+    } catch (error) {
+        if (error?.driverError?.code === '23505') {
+            throw new AppError('此 Google 帳號已綁定其他使用者', 409, 'GOOGLE_ACCOUNT_EXISTS')
+        }
+        throw error
+    }
 
     return {
-        message: 'Login successful',
-        token,
-        user: {
-            nickname: user.nickname,
-            email: user.email,
-            role: user.role,
-            hasOauth: user.hasOauth,
-            mustChangePassword: user.mustChangePassword,
-            createdAt: user.createdAt,
-        },
+        nickname: updatedUser.nickname,
+        email: updatedUser.email,
+        role: updatedUser.role,
+        hasOauth: updatedUser.hasOauth,
     }
 }
 
-module.exports = { register, login }
+module.exports = { register, login, loginWithGoogle, bindGoogleAccount }
