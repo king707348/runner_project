@@ -16,7 +16,7 @@ function parseFiniteNumber(value) {
 }
 
 /**
- * GET /api/v1/routes/recommendations (及 /routes/recommendations)
+ * GET /routes/recommendations
  * 依據縣市行政區或經緯度，取得推薦跑步路線清單。
  */
 async function getRecommendations(req, res, next) {

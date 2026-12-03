@@ -47,9 +47,9 @@ beforeEach(() => {
   RouteCrawlerAdapter.resetRateLimit();
 });
 
-test('GET /api/v1/routes/recommendations returns 200 and matches frontend contract', async () => {
+test('GET /routes/recommendations returns 200 and matches frontend contract', async () => {
   const response = await fetch(
-    `${baseUrl}/api/v1/routes/recommendations?county=臺北市&district=中山區&targetDistance=5.0`
+    `${baseUrl}/routes/recommendations?county=臺北市&district=中山區&targetDistance=5.0`
   );
 
   assert.equal(response.status, 200);
@@ -87,8 +87,8 @@ test('GET /api/v1/routes/recommendations returns 200 and matches frontend contra
   }
 });
 
-test('GET /api/v1/routes/recommendations hits memory cache on second identical query', async () => {
-  const url = `${baseUrl}/api/v1/routes/recommendations?county=臺北市&district=中山區`;
+test('GET /routes/recommendations hits memory cache on second identical query', async () => {
+  const url = `${baseUrl}/routes/recommendations?county=臺北市&district=中山區`;
   const firstRes = await fetch(url);
   const firstJson = await firstRes.json();
   assert.equal(firstJson.data.cached, false);
@@ -99,17 +99,9 @@ test('GET /api/v1/routes/recommendations hits memory cache on second identical q
   assert.deepEqual(secondJson.data.routes, firstJson.data.routes);
 });
 
-test('GET /routes/recommendations without /api/v1 prefix is also supported', async () => {
-  const response = await fetch(`${baseUrl}/routes/recommendations?county=臺北市&district=大安區`);
-  assert.equal(response.status, 200);
-  const json = await response.json();
-  assert.equal(json.success, true);
-  assert.ok(Array.isArray(json.data.routes));
-});
-
-test('GET /api/v1/routes/recommendations supports GPS coordinates lat and lng', async () => {
+test('GET /routes/recommendations supports GPS coordinates lat and lng', async () => {
   const response = await fetch(
-    `${baseUrl}/api/v1/routes/recommendations?lat=25.0478&lng=121.5170&targetDistance=5.0`
+    `${baseUrl}/routes/recommendations?lat=25.0478&lng=121.5170&targetDistance=5.0`
   );
   assert.equal(response.status, 200);
   const json = await response.json();
@@ -118,33 +110,33 @@ test('GET /api/v1/routes/recommendations supports GPS coordinates lat and lng', 
   assert.ok(Array.isArray(json.data.routes));
 });
 
-test('GET /api/v1/routes/recommendations returns 400 VALIDATION_ERROR when missing parameters', async () => {
-  const response = await fetch(`${baseUrl}/api/v1/routes/recommendations`);
+test('GET /routes/recommendations returns 400 VALIDATION_ERROR when missing parameters', async () => {
+  const response = await fetch(`${baseUrl}/routes/recommendations`);
   assert.equal(response.status, 400);
   const json = await response.json();
   assert.equal(json.success, false);
   assert.equal(json.code, 'VALIDATION_ERROR');
 });
 
-test('GET /api/v1/routes/recommendations returns 400 VALIDATION_ERROR for invalid lat/lng', async () => {
-  const response = await fetch(`${baseUrl}/api/v1/routes/recommendations?lat=invalid&lng=121.5`);
+test('GET /routes/recommendations returns 400 VALIDATION_ERROR for invalid lat/lng', async () => {
+  const response = await fetch(`${baseUrl}/routes/recommendations?lat=invalid&lng=121.5`);
   assert.equal(response.status, 400);
   const json = await response.json();
   assert.equal(json.success, false);
   assert.equal(json.code, 'VALIDATION_ERROR');
 });
 
-test('GET /api/v1/routes/recommendations returns 400 VALIDATION_ERROR for non-positive targetDistance', async () => {
-  const response = await fetch(`${baseUrl}/api/v1/routes/recommendations?county=臺北市&targetDistance=-2`);
+test('GET /routes/recommendations returns 400 VALIDATION_ERROR for non-positive targetDistance', async () => {
+  const response = await fetch(`${baseUrl}/routes/recommendations?county=臺北市&targetDistance=-2`);
   assert.equal(response.status, 400);
   const json = await response.json();
   assert.equal(json.success, false);
   assert.equal(json.code, 'VALIDATION_ERROR');
 });
 
-test('GET /api/v1/routes/recommendations enforces rate limit (max 5 requests per min)', async () => {
+test('GET /routes/recommendations enforces rate limit (max 5 requests per min)', async () => {
   const customIp = '198.51.100.42';
-  const url = `${baseUrl}/api/v1/routes/recommendations?county=臺北市`;
+  const url = `${baseUrl}/routes/recommendations?county=臺北市`;
 
   for (let i = 0; i < 5; i++) {
     const res = await fetch(url, { headers: { 'x-forwarded-for': customIp } });
@@ -158,8 +150,8 @@ test('GET /api/v1/routes/recommendations enforces rate limit (max 5 requests per
   assert.equal(json.code, 'RATE_LIMITED');
 });
 
-test('GET /api/v1/routes/recommendations returns empty array for non-existent county', async () => {
-  const response = await fetch(`${baseUrl}/api/v1/routes/recommendations?county=未知宇宙`);
+test('GET /routes/recommendations returns empty array for non-existent county', async () => {
+  const response = await fetch(`${baseUrl}/routes/recommendations?county=未知宇宙`);
   assert.equal(response.status, 200);
   const json = await response.json();
   assert.equal(json.success, true);
@@ -182,9 +174,9 @@ test('haversineDistance and calculatePathDistance compute expected distances', (
   assert.ok(expectedSum > 0);
 });
 
-test('GET /api/v1/routes/recommendations respects toleranceKm=0 and separates cache keys by toleranceKm', async () => {
-  const urlTol0 = `${baseUrl}/api/v1/routes/recommendations?county=臺北市&targetDistance=19.33&toleranceKm=0`;
-  const urlTol5 = `${baseUrl}/api/v1/routes/recommendations?county=臺北市&targetDistance=19.33&toleranceKm=5`;
+test('GET /routes/recommendations respects toleranceKm=0 and separates cache keys by toleranceKm', async () => {
+  const urlTol0 = `${baseUrl}/routes/recommendations?county=臺北市&targetDistance=19.33&toleranceKm=0`;
+  const urlTol5 = `${baseUrl}/routes/recommendations?county=臺北市&targetDistance=19.33&toleranceKm=5`;
 
   const resTol0 = await fetch(urlTol0);
   assert.equal(resTol0.status, 200);
@@ -200,13 +192,13 @@ test('GET /api/v1/routes/recommendations respects toleranceKm=0 and separates ca
   assert.ok(jsonTol5.data.routes.length > jsonTol0.data.routes.length);
 });
 
-test('GET /api/v1/routes/recommendations validates lat/lng range, toleranceKm, and limit', async () => {
+test('GET /routes/recommendations validates lat/lng range, toleranceKm, and limit', async () => {
   const invalidUrls = [
-    `${baseUrl}/api/v1/routes/recommendations?lat=91&lng=121.5`,
-    `${baseUrl}/api/v1/routes/recommendations?lat=25.0&lng=181`,
-    `${baseUrl}/api/v1/routes/recommendations?county=臺北市&toleranceKm=-1`,
-    `${baseUrl}/api/v1/routes/recommendations?county=臺北市&limit=0`,
-    `${baseUrl}/api/v1/routes/recommendations?county=臺北市&limit=1.5`,
+    `${baseUrl}/routes/recommendations?lat=91&lng=121.5`,
+    `${baseUrl}/routes/recommendations?lat=25.0&lng=181`,
+    `${baseUrl}/routes/recommendations?county=臺北市&toleranceKm=-1`,
+    `${baseUrl}/routes/recommendations?county=臺北市&limit=0`,
+    `${baseUrl}/routes/recommendations?county=臺北市&limit=1.5`,
   ];
 
   for (const url of invalidUrls) {
@@ -218,14 +210,14 @@ test('GET /api/v1/routes/recommendations validates lat/lng range, toleranceKm, a
   }
 });
 
-test('GET /api/v1/routes/recommendations returns 504 ROUTE_SOURCE_TIMEOUT on timeout', async () => {
+test('GET /routes/recommendations returns 504 ROUTE_SOURCE_TIMEOUT on timeout', async () => {
   const originalFetch = RouteCrawlerAdapter.fetchRecommendations;
   RouteCrawlerAdapter.fetchRecommendations = async () => {
     throw new AppError('路線外部來源連線逾時 (超過 10 秒)', 504, 'ROUTE_SOURCE_TIMEOUT');
   };
 
   try {
-    const res = await fetch(`${baseUrl}/api/v1/routes/recommendations?county=臺北市`);
+    const res = await fetch(`${baseUrl}/routes/recommendations?county=臺北市`);
     assert.equal(res.status, 504);
     const json = await res.json();
     assert.equal(json.success, false);
@@ -235,10 +227,10 @@ test('GET /api/v1/routes/recommendations returns 504 ROUTE_SOURCE_TIMEOUT on tim
   }
 });
 
-test('GET /api-docs.json includes /api/v1/routes/recommendations', async () => {
+test('GET /api-docs.json includes /routes/recommendations', async () => {
   const res = await fetch(`${baseUrl}/api-docs.json`);
   assert.equal(res.status, 200);
   const spec = await res.json();
-  assert.ok(spec.paths['/api/v1/routes/recommendations']);
-  assert.ok(spec.paths['/api/v1/routes/recommendations'].get);
+  assert.ok(spec.paths['/routes/recommendations']);
+  assert.ok(spec.paths['/routes/recommendations'].get);
 });

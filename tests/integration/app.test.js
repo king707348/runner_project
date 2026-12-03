@@ -48,12 +48,11 @@ test('GET /health returns a successful health response', async () => {
     })
 })
 
-test('CORS preflight responds according to the configured origin', async () => {
-    const requestOrigin = 'https://client.example'
-    const configuredOrigin = process.env.CORS_ORIGIN || '*'
-    const expectedOrigin = configuredOrigin === '*'
-        ? '*'
-        : configuredOrigin === requestOrigin ? requestOrigin : null
+test('CORS preflight 回傳明確的來源並允許 credentials', async () => {
+    const { parseAllowedOrigins } = require('../../src/config/cors')
+    const allowed = parseAllowedOrigins(process.env.CORS_ORIGIN)
+    // 用允許清單中的第一個來源（或任意來源）發出預檢請求
+    const requestOrigin = allowed === true ? 'https://client.example' : allowed[0]
     const response = await fetch(`${baseUrl}/health`, {
         method: 'OPTIONS',
         headers: {
@@ -63,7 +62,9 @@ test('CORS preflight responds according to the configured origin', async () => {
     })
 
     assert.equal(response.status, 204)
-    assert.equal(response.headers.get('access-control-allow-origin'), expectedOrigin)
+    // 搭配 credentials 時不可回傳 *，必須是請求的來源
+    assert.equal(response.headers.get('access-control-allow-origin'), requestOrigin)
+    assert.equal(response.headers.get('access-control-allow-credentials'), 'true')
     assert.match(response.headers.get('access-control-allow-methods'), /GET/)
 })
 
@@ -81,20 +82,23 @@ test('GET /api-docs.json exposes the documented API paths', async () => {
         'password'
     ])
     assert.ok(spec.paths['/auth/register'].post.responses[201])
-    assert.deepEqual(
-        Object.keys(spec.paths['/auth/register'].post.responses[201].content['application/json'].schema.properties.data.properties),
-        ['id', 'email', 'nickname']
-    )
-    assert.ok(spec.paths['/auth/register'].post.responses[400].content['application/json'].schema.properties.code.enum.includes('GOOGLE_ACCOUNT'))
+    // 註冊、登入、/me 回傳同一個 User 格式
     assert.equal(
-        spec.paths['/auth/register'].post.responses[400].content['application/json'].examples.googleAccount.value.code,
-        'GOOGLE_ACCOUNT'
+        spec.paths['/auth/register'].post.responses[201].content['application/json'].schema.properties.data.$ref,
+        '#/components/schemas/User'
     )
-    assert.ok(spec.paths['/auth/login'].post.responses[401].content['application/json'].schema.properties.code.enum.includes('GOOGLE_ACCOUNT'))
     assert.equal(
-        spec.paths['/auth/login'].post.responses[401].content['application/json'].examples.googleAccount.value.code,
-        'GOOGLE_ACCOUNT'
+        spec.paths['/auth/login'].post.responses[200].content['application/json'].schema.properties.data.properties.user.$ref,
+        '#/components/schemas/User'
     )
+    // 錯誤回應需與實際格式一致：{ success: false, message, code? }
+    const registerError = spec.paths['/auth/register'].post.responses[400].content['application/json']
+    assert.equal(registerError.schema.$ref, '#/components/schemas/ErrorBody')
+    assert.equal(registerError.examples.googleAccount.value.code, 'GOOGLE_ACCOUNT')
+    const loginError = spec.paths['/auth/login'].post.responses[401].content['application/json']
+    assert.equal(loginError.schema.$ref, '#/components/schemas/ErrorBody')
+    assert.equal(loginError.examples.googleAccount.value.code, 'GOOGLE_ACCOUNT')
+    assert.deepEqual(Object.keys(spec.components.schemas.ErrorBody.properties), ['success', 'message', 'code'])
 })
 
 test('GET /api-docs serves the Swagger UI', async () => {
@@ -111,8 +115,7 @@ test('未定義的路徑回傳統一格式的 404', async () => {
     assert.equal(response.status, 404)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '找不到路徑 GET /not-exist',
-        code: 'NOT_FOUND'
+        message: '找不到路徑 GET /not-exist', code: 'NOT_FOUND'
     })
 })
 
@@ -126,6 +129,24 @@ test('JSON 格式錯誤回傳統一格式的 400', async () => {
 
     assert.equal(response.status, 400)
     assert.equal(body.success, false)
+    assert.equal(body.code, 'BAD_REQUEST')
+})
+
+test('未帶 token 呼叫需登入的 API 回傳 401', async () => {
+    const response = await fetch(`${baseUrl}/me`)
+    const body = await response.json()
+
+    assert.equal(response.status, 401)
+    assert.equal(body.code, 'UNAUTHORIZED')
+})
+
+test('token 格式錯誤回傳 401', async () => {
+    const response = await fetch(`${baseUrl}/me`, {
+        headers: { Authorization: 'Bearer not-a-jwt' }
+    })
+
+    assert.equal(response.status, 401)
+    assert.equal((await response.json()).code, 'INVALID_TOKEN')
 })
 
 // 驗證 request id：未帶入時自動產生；有帶入時沿用
