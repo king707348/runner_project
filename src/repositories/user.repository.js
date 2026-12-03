@@ -97,6 +97,16 @@ class UserRepository {
   }
 
   /**
+   * 依條件計算使用者筆數；未帶條件時為全部會員數。
+   * @param {{role?: 'USER'|'ADMIN'}} [where]
+   * @returns {Promise<number>}
+   */
+  async countUsers(where, manager) {
+    const repo = this.getRepository(manager);
+    return repo.countBy(where ?? {});
+  }
+
+  /**
    * 更新使用者並回傳更新後的資料（update 本身不回傳資料，故需再查一次）。
    */
   async updateUser(id, fields, manager) {
