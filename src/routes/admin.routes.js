@@ -29,6 +29,10 @@ router.post('/uploads/event-cover', createEventCoverUploadUrl);
 
 // POST /admin/crawl-jobs：管理員手動觸發賽事爬蟲
 router.post('/crawl-jobs', triggerManualCrawl);
+
+// A25～A27 後台會員管理
+router.get('/users', adminUserController.listUsers);
+router.patch('/users/:id/role', adminUserController.updateUserRole);
 router.post('/users/:id/temp-password', adminUserController.createTempPassword);
 
 module.exports = router;

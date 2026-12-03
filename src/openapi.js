@@ -580,6 +580,113 @@ module.exports = {
         },
 
         // ===== 後台會員管理（A25–A27）=====
+        '/admin/users': {
+            get: {
+                tags: ['Admin Users'],
+                summary: '後台會員列表，依建立時間新到舊',
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    { name: 'keyword', in: 'query', schema: { type: 'string' }, description: '搜尋暱稱或 Email' },
+                    { name: 'role', in: 'query', schema: { type: 'string', enum: ['USER', 'ADMIN'] }, description: '不帶 = 全部' },
+                    { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },
+                    { name: 'pageSize', in: 'query', schema: { type: 'integer', default: 8, maximum: 50 } }
+                ],
+                responses: {
+                    200: {
+                        description: '成功；meta.roleCounts 只套用 keyword（不含 role 篩選）後的各角色筆數',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: true },
+                                        data: {
+                                            type: 'array',
+                                            items: {
+                                                type: 'object',
+                                                properties: {
+                                                    id: { type: 'integer', example: 1 },
+                                                    nickname: { type: 'string', example: '林管理' },
+                                                    email: { type: 'string', example: 'admin@pacer.tw' },
+                                                    role: { type: 'string', enum: ['USER', 'ADMIN'] },
+                                                    authProvider: { type: 'string', enum: ['PASSWORD', 'GOOGLE'] },
+                                                    createdAt: { type: 'string', format: 'date-time' },
+                                                    isSelf: { type: 'boolean', example: true }
+                                                }
+                                            }
+                                        },
+                                        meta: {
+                                            type: 'object',
+                                            properties: {
+                                                page: { type: 'integer', example: 1 },
+                                                pageSize: { type: 'integer', example: 8 },
+                                                total: { type: 'integer', example: 1284 },
+                                                totalPages: { type: 'integer', example: 161 },
+                                                roleCounts: {
+                                                    type: 'object',
+                                                    properties: {
+                                                        ALL: { type: 'integer' },
+                                                        USER: { type: 'integer' },
+                                                        ADMIN: { type: 'integer' }
+                                                    },
+                                                    example: { ALL: 1284, USER: 1281, ADMIN: 3 }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    400: errorResponse('角色篩選值不合法（VALIDATION_ERROR）', {
+                        invalidRole: ['VALIDATION_ERROR', '角色值無效']
+                    }),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員（FORBIDDEN）')
+                }
+            }
+        },
+        '/admin/users/{id}/role': {
+            patch: {
+                tags: ['Admin Users'],
+                summary: '變更會員角色（USER ↔ ADMIN）；不可改自己、至少保留 1 位管理員',
+                security: [{ bearerAuth: [] }],
+                parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' }, example: 1 }],
+                requestBody: {
+                    required: true,
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                required: ['role'],
+                                properties: { role: { type: 'string', enum: ['USER', 'ADMIN'] } }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    200: okResponse('變更成功（角色沒變時也回 200）', {
+                        type: 'object',
+                        properties: {
+                            id: { type: 'integer', example: 1024 },
+                            role: { type: 'string', enum: ['USER', 'ADMIN'], example: 'ADMIN' }
+                        }
+                    }),
+                    400: errorResponse('角色值不合法（VALIDATION_ERROR）', {
+                        invalidRole: ['VALIDATION_ERROR', '角色值無效']
+                    }),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員或修改自己', {
+                        forbidden: ['FORBIDDEN', '權限不足，只有 admin 才可以執行此操作'],
+                        cannotModifySelf: ['CANNOT_MODIFY_SELF', '不能修改自己的角色']
+                    }),
+                    404: errorResponse('找不到此會員（NOT_FOUND）'),
+                    409: errorResponse('會造成沒有管理員', {
+                        lastAdmin: ['LAST_ADMIN', '至少需保留 1 位管理員']
+                    })
+                }
+            }
+        },
         '/admin/users/{id}/temp-password': {
             post: {
                 tags: ['Admin Users'],
