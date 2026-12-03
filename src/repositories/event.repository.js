@@ -37,7 +37,7 @@ class EventRepository {
     const repo = this.getRepository(manager);
     return repo.findOne({
       where: { id },
-      relations: ['creator', 'updater'],
+      relations: { creator: true, updater: true },
     });
   }
 

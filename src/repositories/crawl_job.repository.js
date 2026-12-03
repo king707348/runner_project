@@ -35,7 +35,7 @@ class CrawlJobRepository {
     const repo = this.getRepository(manager);
     return repo.findOne({
       where: { id },
-      relations: ['operator'],
+      relations: { operator: true },
     });
   }
 
@@ -48,7 +48,7 @@ class CrawlJobRepository {
     return repo.find({
       order: { createdAt: 'DESC' },
       take: limit,
-      relations: ['operator'],
+      relations: { operator: true },
     });
   }
 
