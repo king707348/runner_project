@@ -120,3 +120,71 @@ test('countUsers：可依條件計數，未帶條件為全部', async () => {
   assert.equal(await repo.countUsers({ role: 'ADMIN' }, fakeManager(fakeRepo)), 3);
   assert.deepEqual(received, [{}, { role: 'ADMIN' }]);
 });
+
+test('findAdminUsers：keyword 比對暱稱或 Email、依角色篩選、新到舊並分頁', async () => {
+  const qb = createFakeQueryBuilder({ manyAndCount: [[{ id: '5' }], 1] });
+  const repo = new UserRepository();
+  const result = await repo.findAdminUsers(
+    { keyword: '阿明', role: 'ADMIN', limit: 8, offset: 16 },
+    fakeManager({ createQueryBuilder: () => qb }),
+  );
+
+  assert.deepEqual(result, [[{ id: '5' }], 1]);
+  const conditions = qb.calls.filter(([prop]) => prop === 'where' || prop === 'andWhere');
+  assert.ok(conditions.some(([, sql, params]) => sql.includes('user.nickname ILIKE :keyword')
+    && sql.includes('user.email ILIKE :keyword') && params.keyword === '%阿明%'));
+  assert.ok(conditions.some(([, sql, params]) => sql.includes('user.role = :role') && params.role === 'ADMIN'));
+  assert.deepEqual(callsOf(qb, 'orderBy')[0].slice(1), ['user.createdAt', 'DESC']);
+  assert.deepEqual(callsOf(qb, 'addOrderBy')[0].slice(1), ['user.id', 'DESC']);
+  assert.equal(callsOf(qb, 'skip')[0][1], 16);
+  assert.equal(callsOf(qb, 'take')[0][1], 8);
+});
+
+test('findAdminUsers：未帶 keyword、role 時不加條件', async () => {
+  const qb = createFakeQueryBuilder();
+  await new UserRepository().findAdminUsers({ limit: 8, offset: 0 }, fakeManager({ createQueryBuilder: () => qb }));
+  assert.equal(qb.calls.filter(([prop]) => prop === 'where' || prop === 'andWhere').length, 0);
+});
+
+test('countUsersByRole：字串筆數轉 number，未出現的角色補 0，並套用 keyword', async () => {
+  const qb = createFakeQueryBuilder({ rawMany: [{ role: 'ADMIN', count: '3' }] });
+  const result = await new UserRepository().countUsersByRole({ keyword: 'a' }, fakeManager({ createQueryBuilder: () => qb }));
+
+  assert.deepEqual(result, { USER: 0, ADMIN: 3 });
+  const conditions = qb.calls.filter(([prop]) => prop === 'where' || prop === 'andWhere');
+  assert.ok(conditions.some(([, sql, params]) => sql.includes('ILIKE :keyword') && params.keyword === '%a%'));
+  assert.deepEqual(callsOf(qb, 'groupBy')[0].slice(1), ['user.role']);
+});
+
+/**
+ * 建立假的交易 manager：transaction(cb) 直接以假 tx 執行 cb，並記錄 update 的參數。
+ * @param {object[]} admins 鎖定查詢回傳的 ADMIN 列
+ */
+function fakeTransactionManager(admins) {
+  const qb = createFakeQueryBuilder({ many: admins });
+  const updates = [];
+  const tx = {
+    getRepository: () => ({
+      createQueryBuilder: () => qb,
+      update: async (...args) => { updates.push(args); },
+    }),
+  };
+  return { qb, updates, manager: { transaction: async (cb) => cb(tx) } };
+}
+
+test('demoteAdminIfNotLast：鎖住 ADMIN 列，多於 1 位才降級', async () => {
+  const { qb, updates, manager } = fakeTransactionManager([{ id: '1' }, { id: '2' }]);
+  const result = await new UserRepository().demoteAdminIfNotLast('2', manager);
+
+  assert.equal(result, true);
+  assert.deepEqual(callsOf(qb, 'setLock')[0].slice(1), ['pessimistic_write']);
+  const conditions = qb.calls.filter(([prop]) => prop === 'where' || prop === 'andWhere');
+  assert.ok(conditions.some(([, sql, params]) => sql.includes('user.role = :role') && params.role === 'ADMIN'));
+  assert.deepEqual(updates, [['2', { role: 'USER' }]]);
+});
+
+test('demoteAdminIfNotLast：只剩 1 位 ADMIN 時回 false 且不更新', async () => {
+  const { updates, manager } = fakeTransactionManager([{ id: '2' }]);
+  assert.equal(await new UserRepository().demoteAdminIfNotLast('2', manager), false);
+  assert.deepEqual(updates, []);
+});
