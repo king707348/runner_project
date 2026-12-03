@@ -292,6 +292,233 @@ module.exports = {
         },
 
         // ===== 後台賽事爬蟲 =====
+        // ===== 後台賽事管理（A16–A23）=====
+        '/admin/overview': {
+            get: {
+                tags: ['Admin Overview'],
+                summary: '後台總覽：待審核數、已發布數、會員數、最新待審核與最近爬蟲紀錄',
+                security: [{ bearerAuth: [] }],
+                responses: {
+                    200: okResponse('成功', {
+                        type: 'object',
+                        properties: {
+                            pendingEvents: { type: 'object', properties: { total: { type: 'integer', example: 7 }, fromScheduled: { type: 'integer', example: 4 } } },
+                            publishedEvents: { type: 'object', properties: { total: { type: 'integer', example: 48 }, addedThisMonth: { type: 'integer', example: 6 } } },
+                            members: { type: 'object', properties: { total: { type: 'integer', example: 1284 }, admins: { type: 'integer', example: 3 } } },
+                            pendingList: {
+                                type: 'array',
+                                description: '最新 4 筆待審核，依送審時間新到舊',
+                                items: {
+                                    type: 'object',
+                                    properties: {
+                                        id: { type: 'integer', example: 201 },
+                                        name: { type: 'string', example: '2026 宜蘭冬山河路跑' },
+                                        eventDate: { type: 'string', format: 'date', example: '2026-12-27' },
+                                        county: { type: 'string', example: '宜蘭縣' },
+                                        source: { type: 'string', enum: ['MANUAL', 'MANUAL_CRAWL', 'SCHEDULED_CRAWL'] },
+                                        submittedAt: { type: 'string', format: 'date-time' }
+                                    }
+                                }
+                            },
+                            crawlLogs: {
+                                type: 'array',
+                                description: '最近 6 筆爬蟲紀錄',
+                                items: {
+                                    type: 'object',
+                                    properties: {
+                                        id: { type: 'integer', example: 55 },
+                                        startedAt: { type: 'string', format: 'date-time' },
+                                        trigger: { type: 'string', enum: ['MANUAL', 'SCHEDULED'] },
+                                        operator: { type: 'string', nullable: true, example: '林管理' },
+                                        status: { type: 'string', enum: ['RUNNING', 'SUCCESS', 'NO_NEW', 'FAILED'] },
+                                        fetchedCount: { type: 'integer', example: 0 },
+                                        submittedCount: { type: 'integer', example: 0 },
+                                        failureReason: { type: 'string', nullable: true, example: '連線逾時，未抓取任何活動' }
+                                    }
+                                }
+                            }
+                        }
+                    }),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員（FORBIDDEN）')
+                }
+            }
+        },
+        '/admin/events': {
+            get: {
+                tags: ['Admin Events'],
+                summary: '後台賽事列表（不含已取消），依更新時間新到舊',
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    { name: 'status', in: 'query', schema: { type: 'string', enum: ['PENDING', 'PUBLISHED', 'REJECTED', 'CLOSED'] }, description: '不帶 = 全部' },
+                    { name: 'keyword', in: 'query', schema: { type: 'string' }, description: '搜尋賽事名稱' },
+                    { name: 'category', in: 'query', schema: { type: 'string', enum: ['MARATHON', 'ROAD_RUN', 'TRAIL', 'RELAY'] } },
+                    { name: 'county', in: 'query', schema: { type: 'string' } },
+                    { name: 'source', in: 'query', schema: { type: 'string', enum: ['MANUAL', 'MANUAL_CRAWL', 'SCHEDULED_CRAWL'] } },
+                    { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },
+                    { name: 'pageSize', in: 'query', schema: { type: 'integer', default: 8, maximum: 50 } }
+                ],
+                responses: {
+                    200: {
+                        description: '成功；meta.statusCounts 為套用同一組篩選（不含 status）後的各狀態筆數',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: true },
+                                        data: { type: 'array', items: { $ref: '#/components/schemas/AdminEventRow' } },
+                                        meta: {
+                                            type: 'object',
+                                            properties: {
+                                                page: { type: 'integer', example: 1 },
+                                                pageSize: { type: 'integer', example: 8 },
+                                                total: { type: 'integer', example: 62 },
+                                                totalPages: { type: 'integer', example: 8 },
+                                                statusCounts: {
+                                                    type: 'object',
+                                                    example: { ALL: 62, PENDING: 7, PUBLISHED: 48, REJECTED: 4, CLOSED: 3 }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    400: errorResponse('篩選值不合法（VALIDATION_ERROR）', {
+                        invalidStatus: ['VALIDATION_ERROR', '賽事狀態篩選值無效']
+                    }),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員（FORBIDDEN）')
+                }
+            },
+            post: {
+                tags: ['Admin Events'],
+                summary: '手動新增賽事（送出即發布，來源 MANUAL）',
+                security: [{ bearerAuth: [] }],
+                requestBody: jsonBody({ $ref: '#/components/schemas/AdminEventInput' }),
+                responses: {
+                    201: okResponse('新增成功', { $ref: '#/components/schemas/AdminEventDetail' }),
+                    400: errorResponse('欄位驗證失敗，message 指出第一個錯誤欄位（VALIDATION_ERROR）', {
+                        missingName: ['VALIDATION_ERROR', '請輸入活動名稱'],
+                        invalidUrl: ['VALIDATION_ERROR', '請輸入以 https:// 開頭的有效網址'],
+                        dateOrder: ['VALIDATION_ERROR', '報名截止日期不可晚於活動日期']
+                    }),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員（FORBIDDEN）')
+                }
+            }
+        },
+        '/admin/events/{id}': {
+            parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' }, example: 201 }],
+            get: {
+                tags: ['Admin Events'],
+                summary: '後台賽事單筆（含狀態、來源）',
+                security: [{ bearerAuth: [] }],
+                responses: {
+                    200: okResponse('成功', { $ref: '#/components/schemas/AdminEventDetail' }),
+                    400: errorResponse('賽事編號格式錯誤（VALIDATION_ERROR）'),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員（FORBIDDEN）'),
+                    404: errorResponse('找不到此賽事或已取消（NOT_FOUND）')
+                }
+            },
+            put: {
+                tags: ['Admin Events'],
+                summary: '編輯賽事內容（整筆送出，不改變狀態；僅待審核 / 已發布可編輯）',
+                security: [{ bearerAuth: [] }],
+                requestBody: jsonBody({ $ref: '#/components/schemas/AdminEventInput' }),
+                responses: {
+                    200: okResponse('更新成功', { $ref: '#/components/schemas/AdminEventDetail' }),
+                    400: errorResponse('欄位驗證失敗（VALIDATION_ERROR）'),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員（FORBIDDEN）'),
+                    404: errorResponse('找不到此賽事或已取消（NOT_FOUND）'),
+                    409: errorResponse('此狀態的賽事無法編輯', {
+                        notEditable: ['EVENT_NOT_EDITABLE', '此狀態的賽事無法編輯']
+                    })
+                }
+            },
+            delete: {
+                tags: ['Admin Events'],
+                summary: '刪除賽事：改為 CANCELLED 並保留資料，之後後台與前台皆查不到',
+                security: [{ bearerAuth: [] }],
+                responses: {
+                    200: okResponse('刪除成功', { type: 'object', nullable: true, example: null }),
+                    400: errorResponse('賽事編號格式錯誤（VALIDATION_ERROR）'),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員（FORBIDDEN）'),
+                    404: errorResponse('找不到此賽事或已取消（NOT_FOUND）')
+                }
+            }
+        },
+        '/admin/events/{id}/status': {
+            patch: {
+                tags: ['Admin Events'],
+                summary: '變更賽事狀態：PENDING→PUBLISHED（通過並發布）、PENDING→REJECTED（棄用）、PUBLISHED→CLOSED（下架）',
+                security: [{ bearerAuth: [] }],
+                parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' }, example: 201 }],
+                requestBody: jsonBody({
+                    type: 'object',
+                    required: ['status'],
+                    properties: { status: { type: 'string', enum: ['PUBLISHED', 'REJECTED', 'CLOSED'] } }
+                }),
+                responses: {
+                    200: okResponse('變更成功', {
+                        type: 'object',
+                        properties: {
+                            id: { type: 'integer', example: 201 },
+                            status: { type: 'string', example: 'PUBLISHED' },
+                            publishedAt: { type: 'string', format: 'date-time', nullable: true }
+                        }
+                    }),
+                    400: errorResponse('目標狀態不合法（VALIDATION_ERROR）', {
+                        invalidStatus: ['VALIDATION_ERROR', '請提供有效的賽事狀態']
+                    }),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員（FORBIDDEN）'),
+                    404: errorResponse('找不到此賽事或已取消（NOT_FOUND）'),
+                    409: errorResponse('目前狀態不允許此操作（含已被其他管理員搶先變更）', {
+                        invalidTransition: ['INVALID_STATUS_TRANSITION', '目前狀態不允許此操作']
+                    })
+                }
+            }
+        },
+        '/admin/uploads/event-cover': {
+            post: {
+                tags: ['Admin Uploads'],
+                summary: '取得封面圖 S3 預簽名上傳網址；前端直接 PUT 檔案，再把 fileUrl 填進 coverUrl',
+                security: [{ bearerAuth: [] }],
+                requestBody: jsonBody({
+                    type: 'object',
+                    required: ['fileName', 'contentType', 'fileSize'],
+                    properties: {
+                        fileName: { type: 'string', example: 'cover.jpg' },
+                        contentType: { type: 'string', enum: ['image/jpeg', 'image/png'] },
+                        fileSize: { type: 'integer', example: 204800, description: 'bytes，上限 5MB' }
+                    }
+                }),
+                responses: {
+                    201: okResponse('成功；uploadUrl 300 秒後失效，上傳時 Content-Type 與檔案大小須與送出的一致', {
+                        type: 'object',
+                        properties: {
+                            uploadUrl: { type: 'string', example: 'https://pacer-covers.s3.ap-northeast-1.amazonaws.com/covers/2026/12/uuid.jpg?X-Amz-Signature=...' },
+                            fileUrl: { type: 'string', example: 'https://pacer-covers.s3.ap-northeast-1.amazonaws.com/covers/2026/12/uuid.jpg' },
+                            expiresIn: { type: 'integer', example: 300 }
+                        }
+                    }),
+                    400: errorResponse('檔案不符規定（VALIDATION_ERROR）', {
+                        invalidType: ['VALIDATION_ERROR', '僅支援 JPG 或 PNG 圖片'],
+                        tooLarge: ['VALIDATION_ERROR', '圖片大小不可超過 5MB']
+                    }),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員（FORBIDDEN）'),
+                    500: errorResponse('S3 尚未設定（INTERNAL_ERROR）')
+                }
+            }
+        },
+
         '/admin/crawl-jobs': {
             post: {
                 tags: ['Admin Crawl'],
@@ -401,6 +628,61 @@ module.exports = {
                     mustChangePassword: { type: 'boolean' },
                     createdAt: { type: 'string', format: 'date-time' }
                 }
+            },
+            AdminEventInput: {
+                type: 'object',
+                required: ['name', 'category', 'county', 'district', 'venue', 'organizer', 'eventDate', 'registrationEnd', 'registrationUrl', 'distanceKm'],
+                properties: {
+                    name: { type: 'string', maxLength: 150, example: '2027 花蓮太平洋路跑' },
+                    category: { type: 'string', enum: ['MARATHON', 'ROAD_RUN', 'TRAIL', 'RELAY'] },
+                    county: { type: 'string', maxLength: 30, example: '花蓮縣' },
+                    district: { type: 'string', maxLength: 30, example: '花蓮市' },
+                    venue: { type: 'string', maxLength: 150, example: '花蓮港' },
+                    organizer: { type: 'string', maxLength: 150, example: '花蓮縣政府' },
+                    eventDate: { type: 'string', format: 'date', example: '2027-03-01' },
+                    registrationStart: { type: 'string', format: 'date', nullable: true, description: '須 ≤ 報名截止' },
+                    registrationEnd: { type: 'string', format: 'date', example: '2027-01-31', description: '須 ≤ 活動日期' },
+                    registrationUrl: { type: 'string', maxLength: 500, example: 'https://hualien-run.tw', description: '須以 https:// 開頭' },
+                    description: { type: 'string', nullable: true },
+                    coverUrl: { type: 'string', nullable: true, maxLength: 500, description: 'A23 回傳的 fileUrl；未填使用預設圖' },
+                    divisionName: { type: 'string', nullable: true, maxLength: 100, example: '挑戰組' },
+                    distanceKm: { type: 'number', exclusiveMinimum: true, minimum: 0, example: 10 },
+                    feeNtd: { type: 'integer', nullable: true, minimum: 0, example: 800 },
+                    startTime: { type: 'string', nullable: true, example: '06:30', description: 'HH:mm' }
+                }
+            },
+            AdminEventRow: {
+                type: 'object',
+                properties: {
+                    id: { type: 'integer', example: 201 },
+                    name: { type: 'string', example: '2026 宜蘭冬山河路跑' },
+                    category: { type: 'string', example: 'ROAD_RUN' },
+                    eventDate: { type: 'string', format: 'date' },
+                    county: { type: 'string', example: '宜蘭縣' },
+                    source: { type: 'string', example: 'MANUAL_CRAWL' },
+                    status: { type: 'string', example: 'PENDING' },
+                    updatedAt: { type: 'string', format: 'date-time' },
+                    coverUrl: { type: 'string' }
+                }
+            },
+            AdminEventDetail: {
+                allOf: [
+                    { $ref: '#/components/schemas/AdminEventInput' },
+                    {
+                        type: 'object',
+                        properties: {
+                            id: { type: 'integer', example: 201 },
+                            status: { type: 'string', enum: ['PENDING', 'PUBLISHED', 'REJECTED', 'CLOSED'] },
+                            source: { type: 'string', enum: ['MANUAL', 'MANUAL_CRAWL', 'SCHEDULED_CRAWL'] },
+                            sourceName: { type: 'string', nullable: true, example: '運動筆記' },
+                            sourceUrl: { type: 'string', nullable: true },
+                            submittedAt: { type: 'string', format: 'date-time', nullable: true },
+                            publishedAt: { type: 'string', format: 'date-time', nullable: true },
+                            updatedAt: { type: 'string', format: 'date-time' },
+                            updatedBy: { type: 'string', nullable: true, example: '林管理' }
+                        }
+                    }
+                ]
             },
             ErrorBody: {
                 type: 'object',
