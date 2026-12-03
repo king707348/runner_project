@@ -163,10 +163,12 @@ class UserRepository {
    * 將管理員降級為一般會員，但至少保留 1 位管理員。
    * 在交易中以 SELECT ... FOR UPDATE 鎖住所有 ADMIN 列後再計數與更新，
    * 兩位管理員同時互相降級時，後到的請求會等前一個交易結束並看到最新人數，不會變成 0 位管理員。
-   * 呼叫前須先確認目標會員目前為 ADMIN。
+   * 鎖定時依 id 排序，讓並發交易以相同順序取得鎖，避免死結。
    * @param {number|string} id 要降級的會員 id
    * @param {import('typeorm').EntityManager} [manager] 選用；未傳入時使用全域 DataSource 開交易
-   * @returns {Promise<boolean>} 是否降級成功；false 代表只剩這 1 位管理員
+   * @returns {Promise<'DEMOTED'|'LAST_ADMIN'|'NOT_ADMIN'>}
+   *   DEMOTED：已降級；LAST_ADMIN：只剩這 1 位管理員，未更新；
+   *   NOT_ADMIN：取得鎖時目標已不是管理員（被並發降級），未更新
    */
   async demoteAdminIfNotLast(id, manager) {
     const runner = manager ?? AppDataSource;
@@ -176,12 +178,16 @@ class UserRepository {
         .createQueryBuilder('user')
         .setLock('pessimistic_write')
         .where('user.role = :role', { role: 'ADMIN' })
+        .orderBy('user.id', 'ASC')
         .getMany();
+      if (!admins.some((admin) => String(admin.id) === String(id))) {
+        return 'NOT_ADMIN';
+      }
       if (admins.length <= 1) {
-        return false;
+        return 'LAST_ADMIN';
       }
       await repo.update(id, { role: 'USER' });
-      return true;
+      return 'DEMOTED';
     });
   }
 

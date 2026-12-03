@@ -172,19 +172,27 @@ function fakeTransactionManager(admins) {
   return { qb, updates, manager: { transaction: async (cb) => cb(tx) } };
 }
 
-test('demoteAdminIfNotLast：鎖住 ADMIN 列，多於 1 位才降級', async () => {
+test('demoteAdminIfNotLast：依 id 順序鎖住 ADMIN 列，多於 1 位才降級', async () => {
   const { qb, updates, manager } = fakeTransactionManager([{ id: '1' }, { id: '2' }]);
-  const result = await new UserRepository().demoteAdminIfNotLast('2', manager);
+  const result = await new UserRepository().demoteAdminIfNotLast(2, manager);
 
-  assert.equal(result, true);
+  assert.equal(result, 'DEMOTED');
   assert.deepEqual(callsOf(qb, 'setLock')[0].slice(1), ['pessimistic_write']);
+  // 固定鎖定順序，避免兩筆並發交易以不同順序鎖列而死結
+  assert.deepEqual(callsOf(qb, 'orderBy')[0].slice(1), ['user.id', 'ASC']);
   const conditions = qb.calls.filter(([prop]) => prop === 'where' || prop === 'andWhere');
   assert.ok(conditions.some(([, sql, params]) => sql.includes('user.role = :role') && params.role === 'ADMIN'));
-  assert.deepEqual(updates, [['2', { role: 'USER' }]]);
+  assert.deepEqual(updates, [[2, { role: 'USER' }]]);
 });
 
-test('demoteAdminIfNotLast：只剩 1 位 ADMIN 時回 false 且不更新', async () => {
+test('demoteAdminIfNotLast：只剩 1 位 ADMIN 時回 LAST_ADMIN 且不更新', async () => {
   const { updates, manager } = fakeTransactionManager([{ id: '2' }]);
-  assert.equal(await new UserRepository().demoteAdminIfNotLast('2', manager), false);
+  assert.equal(await new UserRepository().demoteAdminIfNotLast('2', manager), 'LAST_ADMIN');
+  assert.deepEqual(updates, []);
+});
+
+test('demoteAdminIfNotLast：目標取得鎖時已不是 ADMIN（被並發降級）回 NOT_ADMIN 且不更新', async () => {
+  const { updates, manager } = fakeTransactionManager([{ id: '1' }, { id: '3' }]);
+  assert.equal(await new UserRepository().demoteAdminIfNotLast('2', manager), 'NOT_ADMIN');
   assert.deepEqual(updates, []);
 });

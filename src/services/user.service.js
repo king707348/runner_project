@@ -206,8 +206,15 @@ async function changeUserRole(currentUser, targetUserId, role) {
 
   if (role === 'ADMIN') {
     await userRepository.updateUser(user.id, { role });
-  } else if (!(await userRepository.demoteAdminIfNotLast(user.id))) {
-    throw new AppError('至少需保留 1 位管理員', 409, 'LAST_ADMIN');
+  } else {
+    const outcome = await userRepository.demoteAdminIfNotLast(user.id);
+    if (outcome === 'LAST_ADMIN') {
+      throw new AppError('至少需保留 1 位管理員', 409, 'LAST_ADMIN');
+    }
+    // 已被其他管理員同時降級：結果相同、實際沒有變更，不寫操作紀錄
+    if (outcome === 'NOT_ADMIN') {
+      return result;
+    }
   }
 
   // users 表沒有操作者欄位，以 log 記錄誰在何時變更了誰的角色

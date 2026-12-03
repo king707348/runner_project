@@ -44,9 +44,9 @@ userRepository.countUsersByRole = async ({ keyword } = {}) => {
 }
 userRepository.demoteAdminIfNotLast = async (id) => {
     const admins = [...db.values()].filter((user) => user.role === 'ADMIN')
-    if (admins.length <= 1) return false
+    if (admins.length <= 1) return 'LAST_ADMIN'
     db.get(String(id)).role = 'USER'
-    return true
+    return 'DEMOTED'
 }
 
 /** 讓 middleware 以為資料庫已連線，才會走查資料庫（比對 tokenVersion）的分支 */
@@ -230,7 +230,7 @@ test('PATCH /admin/users/:id/role 降級最後一位管理員回 409', async () 
     db.set('3', { ...db.get('2'), id: '3', nickname: '副管理員', email: 'admin2@example.com' })
     const originalDemote = userRepository.demoteAdminIfNotLast
     // 能呼叫 API 的人本身就是管理員，以替換 repository 模擬「鎖定後只剩 1 位」的情況
-    userRepository.demoteAdminIfNotLast = async () => false
+    userRepository.demoteAdminIfNotLast = async () => 'LAST_ADMIN'
     try {
         const res = await call('PATCH', '/admin/users/3/role', tokenOf('2'), { role: 'USER' })
         assert.equal(res.status, 409)

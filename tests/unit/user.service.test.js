@@ -45,9 +45,9 @@ let demoteCalls
 userRepository.demoteAdminIfNotLast = async (id) => {
     demoteCalls.push(String(id))
     const admins = [...db.values()].filter((user) => user.role === 'ADMIN')
-    if (admins.length <= 1) return false
+    if (admins.length <= 1) return 'LAST_ADMIN'
     db.get(String(id)).role = 'USER'
-    return true
+    return 'DEMOTED'
 }
 
 // 記錄 logger.info 的呼叫，確認變更角色有留下操作紀錄
@@ -262,4 +262,16 @@ test('changeUserRole：降級最後一位管理員回 LAST_ADMIN', async () => {
     })
     assert.equal(db.get('2').role, 'ADMIN')
     assert.deepEqual(logCalls, [])
+})
+
+test('changeUserRole：目標已被並發降級（NOT_ADMIN）回 200 且不記 log', async () => {
+    const originalDemote = userRepository.demoteAdminIfNotLast
+    userRepository.demoteAdminIfNotLast = async () => 'NOT_ADMIN'
+    try {
+        const result = await userService.changeUserRole({ id: 2 }, '4', 'USER')
+        assert.deepEqual(result, { id: 4, role: 'USER' })
+        assert.deepEqual(logCalls, [])
+    } finally {
+        userRepository.demoteAdminIfNotLast = originalDemote
+    }
 })
