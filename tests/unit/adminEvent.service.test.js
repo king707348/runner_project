@@ -283,3 +283,72 @@ test('updateEvent：待審核賽事更新內容後狀態不變，並記錄更新
   assert.deepEqual(eventRepo.lastUpdated.updater, { id: '9' });
   assert.equal(Object.hasOwn(eventRepo.lastUpdated, 'status'), false);
 });
+
+// ===== changeStatus（A21）=====
+
+test('changeStatus：三條合法轉換都成功，發布時寫入 publishedAt', async () => {
+  const { service, eventRepo } = createService([
+    storedEvent(1, 'PENDING'),
+    storedEvent(2, 'PENDING'),
+    storedEvent(3, 'PUBLISHED', { publishedAt: new Date('2026-11-01T00:00:00Z') }),
+  ]);
+
+  assert.deepEqual(await service.changeStatus('1', 'PUBLISHED', OPERATOR), {
+    id: 1, status: 'PUBLISHED', publishedAt: NOW.toISOString(),
+  });
+  assert.deepEqual(eventRepo.lastUpdated.updater, { id: '9' });
+
+  assert.deepEqual(await service.changeStatus('2', 'REJECTED', OPERATOR), { id: 2, status: 'REJECTED', publishedAt: null });
+  assert.equal(Object.hasOwn(eventRepo.lastUpdated, 'publishedAt'), false);
+
+  // 下架保留原本的發布時間
+  assert.deepEqual(await service.changeStatus('3', 'CLOSED', OPERATOR), {
+    id: 3, status: 'CLOSED', publishedAt: '2026-11-01T00:00:00.000Z',
+  });
+});
+
+test('changeStatus：不允許的轉換回 409 INVALID_STATUS_TRANSITION', async () => {
+  const cases = [['PENDING', 'CLOSED'], ['PUBLISHED', 'REJECTED'], ['PUBLISHED', 'PUBLISHED'], ['REJECTED', 'PUBLISHED'], ['CLOSED', 'PUBLISHED']];
+  for (const [from, to] of cases) {
+    const { service } = createService([storedEvent(1, from)]);
+    await assertAppError(() => service.changeStatus('1', to, OPERATOR), 409, 'INVALID_STATUS_TRANSITION', '目前狀態不允許此操作');
+  }
+});
+
+test('changeStatus：目標狀態不合法回 400', async () => {
+  const { service } = createService([storedEvent(1, 'PENDING')]);
+  for (const status of ['PENDING', 'CANCELLED', undefined]) {
+    await assertAppError(() => service.changeStatus('1', status, OPERATOR), 400, 'VALIDATION_ERROR', '請提供有效的賽事狀態');
+  }
+});
+
+test('changeStatus：已被其他管理員搶先變更（條件式更新 0 筆）回 409', async () => {
+  const { service, eventRepo } = createService([storedEvent(1, 'PENDING')]);
+  eventRepo.updateEventStatusIf = async () => false;
+  await assertAppError(() => service.changeStatus('1', 'PUBLISHED', OPERATOR), 409, 'INVALID_STATUS_TRANSITION');
+});
+
+test('changeStatus：已取消的賽事回 404', async () => {
+  const { service } = createService([storedEvent(1, 'CANCELLED')]);
+  await assertAppError(() => service.changeStatus('1', 'PUBLISHED', OPERATOR), 404, 'NOT_FOUND');
+});
+
+// ===== cancelEvent（A22）=====
+
+test('cancelEvent：任一未取消狀態都可取消，之後查不到但資料仍在', async () => {
+  const statuses = ['PENDING', 'PUBLISHED', 'REJECTED', 'CLOSED'];
+  const { service, eventRepo } = createService(statuses.map((status, i) => storedEvent(i + 1, status)));
+  for (let i = 1; i <= statuses.length; i += 1) {
+    assert.equal(await service.cancelEvent(String(i), OPERATOR), null);
+    await assertAppError(() => service.getEvent(String(i)), 404, 'NOT_FOUND');
+    assert.equal(eventRepo.db.get(String(i)).status, 'CANCELLED');
+  }
+  assert.deepEqual(eventRepo.lastUpdated.updater, { id: '9' });
+});
+
+test('cancelEvent：已取消或被搶先取消回 404', async () => {
+  const { service, eventRepo } = createService([storedEvent(1, 'CANCELLED'), storedEvent(2, 'PENDING')]);
+  await assertAppError(() => service.cancelEvent('1', OPERATOR), 404, 'NOT_FOUND');
+  eventRepo.updateEventStatusIf = async () => false;
+  await assertAppError(() => service.cancelEvent('2', OPERATOR), 404, 'NOT_FOUND');
+});

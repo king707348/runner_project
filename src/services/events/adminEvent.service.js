@@ -9,6 +9,7 @@ const {
   parsePagination,
 } = require('../../utils/validators');
 const { toAdminEventRow, toAdminEventDetail } = require('../../mappers/event.mapper');
+const { toIsoString } = require('../../mappers/user.mapper');
 const { getTodayInTaipei } = require('./eventCrawler.service');
 
 // 手動新增時未提供封面所使用的預設圖（與前端 mock 一致）
@@ -23,6 +24,15 @@ const ADMIN_LIST_STATUSES = ['PENDING', 'PUBLISHED', 'REJECTED', 'CLOSED'];
 
 // 可編輯內容的狀態（對應前端【活動編輯與審核】與【編輯已發布活動】兩種頁面）
 const EDITABLE_STATUSES = ['PENDING', 'PUBLISHED'];
+
+// 狀態機：目前狀態 → 允許變更成的狀態（未列出的狀態不可再變更）
+const STATUS_TRANSITIONS = {
+  PENDING: ['PUBLISHED', 'REJECTED'],
+  PUBLISHED: ['CLOSED'],
+};
+
+// A21 可指定的目標狀態
+const TARGET_STATUSES = ['PUBLISHED', 'REJECTED', 'CLOSED'];
 
 // 文字欄位：[欄位, 中文名稱, DB 長度上限]，順序即檢查順序
 const TEXT_LENGTH_LIMITS = [
@@ -259,6 +269,53 @@ class AdminEventService {
     const fields = validateEventPayload(body);
     await this.eventRepo.updateEvent(event.id, { ...fields, updater: { id: operator.id } });
     return toAdminEventDetail(await this.eventRepo.findEventById(event.id));
+  }
+
+  /**
+   * A21 變更賽事狀態（通過並發布 / 棄用 / 下架）。
+   * 以「目前狀態」為條件更新，若已被其他管理員搶先變更則視為不合法轉換。
+   * @param {*} id
+   * @param {*} status 目標狀態
+   * @param {{id: string|number}} operator 目前管理員
+   * @returns {Promise<{id: number, status: string, publishedAt: string|null}>}
+   */
+  async changeStatus(id, status, operator) {
+    if (!TARGET_STATUSES.includes(status)) throwValidation('請提供有效的賽事狀態');
+    const event = await this.findActiveEvent(id);
+    const invalidTransition = new AppError('目前狀態不允許此操作', 409, 'INVALID_STATUS_TRANSITION');
+    if (!(STATUS_TRANSITIONS[event.status] ?? []).includes(status)) {
+      throw invalidTransition;
+    }
+
+    const publishedAt = status === 'PUBLISHED' ? this.nowFn() : event.publishedAt;
+    const updated = await this.eventRepo.updateEventStatusIf(event.id, event.status, {
+      status,
+      updater: { id: operator.id },
+      ...(status === 'PUBLISHED' ? { publishedAt } : {}),
+    });
+    if (!updated) {
+      throw invalidTransition;
+    }
+    return { id: Number(event.id), status, publishedAt: toIsoString(publishedAt) };
+  }
+
+  /**
+   * A22 刪除賽事：依 10/28 決議不實體刪除，改將狀態設為 CANCELLED 並保留資料。
+   * @param {*} id
+   * @param {{id: string|number}} operator 目前管理員
+   * @returns {Promise<null>}
+   */
+  async cancelEvent(id, operator) {
+    const event = await this.findActiveEvent(id);
+    const updated = await this.eventRepo.updateEventStatusIf(event.id, event.status, {
+      status: 'CANCELLED',
+      updater: { id: operator.id },
+    });
+    if (!updated) {
+      // 已被其他管理員搶先變更（例如同時取消），視為找不到
+      throw new AppError('找不到此賽事', 404, 'NOT_FOUND');
+    }
+    return null;
   }
 }
 
