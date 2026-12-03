@@ -168,7 +168,9 @@ class EventRepository {
     if (status) {
       qb.andWhere('event.status = :status', { status });
     }
+    // 同一交易寫入的賽事 updatedAt 相同，以 id 作次要排序確保分頁不重複、不遺漏
     qb.orderBy('event.updatedAt', 'DESC')
+      .addOrderBy('event.id', 'DESC')
       .take(limit)
       .skip(offset);
     return qb.getManyAndCount();

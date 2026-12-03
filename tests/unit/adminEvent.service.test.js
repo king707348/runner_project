@@ -118,10 +118,12 @@ async function assertAppError(fn, statusCode, code, message) {
 // ===== parseEventId =====
 
 test('parseEventId：非正整數一律 400 VALIDATION_ERROR', async () => {
-  for (const id of ['abc', '0', '-1', '1.5', '', undefined]) {
+  // 1.0、1e3、0x1F 等 Number() 可轉換但 PostgreSQL bigint 不接受的寫法也要擋下
+  for (const id of ['abc', '0', '-1', '1.5', '', undefined, '1.0', '1e3', '0x1F', '012', '9223372036854775808', '99999999999999999999']) {
     await assertAppError(() => parseEventId(id), 400, 'VALIDATION_ERROR', '賽事編號格式錯誤');
   }
   assert.equal(parseEventId('12'), '12');
+  assert.equal(parseEventId('9223372036854775807'), '9223372036854775807');
 });
 
 // ===== validateEventPayload =====
@@ -148,9 +150,14 @@ const INVALID_CASES = [
   [{ registrationUrl: '' }, '請輸入以 https:// 開頭的有效網址'],
   [{ distanceKm: 0 }, '請輸入大於 0 的距離（公里）'],
   [{ distanceKm: 'abc' }, '請輸入大於 0 的距離（公里）'],
+  [{ distanceKm: true }, '請輸入大於 0 的距離（公里）'],
+  [{ distanceKm: 10000 }, '距離須介於 0.01 至 9999.99 公里'],
+  [{ distanceKm: 0.001 }, '距離須介於 0.01 至 9999.99 公里'],
   [{ registrationStart: '2026/12/01' }, '請輸入有效的報名開始日期'],
   [{ feeNtd: -1 }, '報名費須為 0 以上的整數'],
   [{ feeNtd: 1.5 }, '報名費須為 0 以上的整數'],
+  [{ feeNtd: true }, '報名費須為 0 以上的整數'],
+  [{ feeNtd: 2147483648 }, '報名費不可超過 2147483647 元'],
   [{ startTime: '25:00' }, '起跑時間格式須為 HH:mm'],
   [{ registrationStart: '2027-02-01' }, '報名開始日期不可晚於報名截止日期'],
   [{ registrationEnd: '2027-03-02' }, '報名截止日期不可晚於活動日期'],

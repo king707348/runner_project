@@ -70,6 +70,8 @@ class S3StorageService {
       const { accessKeyId, secretAccessKey, region } = this.getConfig();
       this._cachedClient = new S3Client({
         region,
+        // SDK 預設 WHEN_SUPPORTED 會在預簽名網址夾帶空內容的 CRC32，前端上傳實際檔案時 S3 會回 BadDigest
+        requestChecksumCalculation: 'WHEN_REQUIRED',
         credentials: {
           accessKeyId,
           secretAccessKey,

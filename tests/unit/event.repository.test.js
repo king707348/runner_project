@@ -53,6 +53,8 @@ test('findAdminEvents：排除 CANCELLED、套用篩選、依更新時間新到�
   assert.ok(conditions.some(([, , params]) => params?.county === '臺北市'));
   assert.ok(conditions.some(([, , params]) => params?.source === 'MANUAL'));
   assert.deepEqual(callsOf(qb, 'orderBy')[0], ['orderBy', 'event.updatedAt', 'DESC']);
+  // 同一交易寫入的賽事 updatedAt 相同，需以 id 作次要排序確保分頁穩定
+  assert.deepEqual(callsOf(qb, 'addOrderBy')[0], ['addOrderBy', 'event.id', 'DESC']);
   assert.deepEqual(callsOf(qb, 'take')[0], ['take', 8]);
   assert.deepEqual(callsOf(qb, 'skip')[0], ['skip', 8]);
 });

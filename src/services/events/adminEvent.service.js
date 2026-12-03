@@ -54,6 +54,15 @@ const TEXT_LENGTH_LIMITS = [
 
 const START_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+// 賽事 id 為 PostgreSQL bigint：十進位、不可有前導 0，且不超過上限
+const BIGINT_ID_PATTERN = /^[1-9]\d{0,18}$/;
+const BIGINT_MAX = 9223372036854775807n;
+
+// 數值欄位的資料庫範圍：distance_km numeric(6,2)、fee_ntd int
+const DISTANCE_KM_MIN = 0.01;
+const DISTANCE_KM_MAX = 9999.99;
+const FEE_NTD_MAX = 2147483647;
+
 /**
  * 丟出欄位驗證錯誤（錯誤格式維持 { success, message, code }，不帶 fields）。
  * @param {string} message
@@ -72,6 +81,17 @@ function isBlank(value) {
 }
 
 /**
+ * 數值欄位轉換：只接受數字或數字字串，布林、物件等其他型別一律回傳 NaN（避免 true 被轉成 1）。
+ * @param {*} value
+ * @returns {number}
+ */
+function toNumberOrNaN(value) {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string' && value.trim() !== '') return Number(value);
+  return NaN;
+}
+
+/**
  * 選填字串：未填回傳 null，否則去除前後空白。
  * @param {*} value
  * @returns {string|null}
@@ -86,7 +106,9 @@ function optionalText(value) {
  * @returns {string} 原始 id 字串
  */
 function parseEventId(id) {
-  if (!isPositiveInteger(id)) {
+  // 只接受十進位正整數且不超過 PostgreSQL bigint 上限（1.0、1e3、0x1F 等寫法會讓 DB 報錯成 500）
+  const text = typeof id === 'string' ? id : String(id ?? '');
+  if (!BIGINT_ID_PATTERN.test(text) || BigInt(text) > BIGINT_MAX) {
     throwValidation('賽事編號格式錯誤');
   }
   return String(id);
@@ -113,18 +135,22 @@ function validateEventPayload(body) {
   if (!isNonEmptyString(data.registrationUrl) || !data.registrationUrl.trim().startsWith('https://')) {
     throwValidation('請輸入以 https:// 開頭的有效網址');
   }
-  const distanceKm = isBlank(data.distanceKm) ? NaN : Number(data.distanceKm);
+  const distanceKm = toNumberOrNaN(data.distanceKm);
   if (!Number.isFinite(distanceKm) || distanceKm <= 0) throwValidation('請輸入大於 0 的距離（公里）');
+  // distance_km 為 numeric(6,2)：小於 0.01 會被存成 0，超過 9999.99 會溢位
+  if (distanceKm < DISTANCE_KM_MIN || distanceKm > DISTANCE_KM_MAX) throwValidation('距離須介於 0.01 至 9999.99 公里');
 
   // 2. 選填欄位格式
   const registrationStart = optionalText(data.registrationStart);
   if (registrationStart !== null && !isValidDateOnly(registrationStart)) {
     throwValidation('請輸入有效的報名開始日期');
   }
-  const feeNtd = isBlank(data.feeNtd) ? null : Number(data.feeNtd);
+  const feeNtd = isBlank(data.feeNtd) ? null : toNumberOrNaN(data.feeNtd);
   if (feeNtd !== null && (!Number.isInteger(feeNtd) || feeNtd < 0)) {
     throwValidation('報名費須為 0 以上的整數');
   }
+  // fee_ntd 為 int，超過上限會溢位
+  if (feeNtd !== null && feeNtd > FEE_NTD_MAX) throwValidation('報名費不可超過 2147483647 元');
   const startTime = optionalText(data.startTime);
   if (startTime !== null && !START_TIME_PATTERN.test(startTime)) {
     throwValidation('起跑時間格式須為 HH:mm');

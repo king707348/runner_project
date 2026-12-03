@@ -138,6 +138,8 @@ test('createPresignedUploadUrl 產生 300 秒有效的上傳網址與公開網�
   });
   assert.match(result.uploadUrl, /^https:\/\/pacer-test\.s3\.ap-northeast-1\.amazonaws\.com\/covers\/2026\/12\/a\.jpg\?/);
   assert.match(result.uploadUrl, /X-Amz-Expires=300/);
+  // 不可帶空內容的 checksum 參數，否則瀏覽器 PUT 實際檔案時 S3 會回 400 BadDigest
+  assert.doesNotMatch(result.uploadUrl, /x-amz-(sdk-)?checksum/i);
   assert.equal(result.fileUrl, 'https://pacer-test.s3.ap-northeast-1.amazonaws.com/covers/2026/12/a.jpg');
 });
 
