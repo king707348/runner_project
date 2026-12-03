@@ -1,0 +1,271 @@
+const { eventRepository } = require('../../repositories/event.repository');
+const { s3StorageService } = require('../storage/s3.service');
+const { EventSchema } = require('../../../db/entities');
+const AppError = require('../../utils/app-error');
+const {
+  isNonEmptyString,
+  isPositiveInteger,
+  isValidDateOnly,
+  parsePagination,
+} = require('../../utils/validators');
+const { toAdminEventRow, toAdminEventDetail } = require('../../mappers/event.mapper');
+const { getTodayInTaipei } = require('./eventCrawler.service');
+
+// 手動新增時未提供封面所使用的預設圖（與前端 mock 一致）
+const DEFAULT_COVER_URL = '/images/cover-meadow.jpg';
+
+// 賽事分類與來源的允許值直接取自 entity 定義，避免重複維護
+const EVENT_CATEGORIES = EventSchema.options.columns.category.enum;
+const EVENT_SOURCES = EventSchema.options.columns.source.enum;
+
+// 後台列表可篩選的狀態（CANCELLED 視為已刪除，不開放查詢）
+const ADMIN_LIST_STATUSES = ['PENDING', 'PUBLISHED', 'REJECTED', 'CLOSED'];
+
+// 可編輯內容的狀態（對應前端【活動編輯與審核】與【編輯已發布活動】兩種頁面）
+const EDITABLE_STATUSES = ['PENDING', 'PUBLISHED'];
+
+// 文字欄位：[欄位, 中文名稱, DB 長度上限]，順序即檢查順序
+const TEXT_LENGTH_LIMITS = [
+  ['name', '活動名稱', 150],
+  ['county', '縣市', 30],
+  ['district', '鄉鎮區', 30],
+  ['venue', '集合地點', 150],
+  ['organizer', '主辦單位', 150],
+  ['registrationUrl', '官方報名連結', 500],
+  ['coverUrl', '封面圖片網址', 500],
+  ['divisionName', '組別名稱', 100],
+];
+
+const START_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * 丟出欄位驗證錯誤（錯誤格式維持 { success, message, code }，不帶 fields）。
+ * @param {string} message
+ */
+function throwValidation(message) {
+  throw new AppError(message, 400, 'VALIDATION_ERROR');
+}
+
+/**
+ * 是否為「未填」：undefined、null 或只含空白的字串（表單清空欄位時會送空字串）。
+ * @param {*} value
+ * @returns {boolean}
+ */
+function isBlank(value) {
+  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+}
+
+/**
+ * 選填字串：未填回傳 null，否則去除前後空白。
+ * @param {*} value
+ * @returns {string|null}
+ */
+function optionalText(value) {
+  return isBlank(value) ? null : String(value).trim();
+}
+
+/**
+ * 檢查路徑參數的賽事 id，避免把非法值傳進 TypeORM 查詢造成 500。
+ * @param {*} id
+ * @returns {string} 原始 id 字串
+ */
+function parseEventId(id) {
+  if (!isPositiveInteger(id)) {
+    throwValidation('賽事編號格式錯誤');
+  }
+  return String(id);
+}
+
+/**
+ * 驗證並正規化手動新增 / 編輯賽事的欄位（A19、A20 共用）。
+ * 依序檢查：必填 → 格式 → 日期先後 → 長度，遇到第一個錯誤就中止。
+ * @param {object} body request body
+ * @returns {object} 可直接寫入 events 的欄位（不含 status、source 等系統欄位）
+ */
+function validateEventPayload(body) {
+  const data = body && typeof body === 'object' ? body : {};
+
+  // 1. 必填欄位
+  if (!isNonEmptyString(data.name)) throwValidation('請輸入活動名稱');
+  if (!EVENT_CATEGORIES.includes(data.category)) throwValidation('請選擇有效的賽事分類');
+  if (!isNonEmptyString(data.county)) throwValidation('請選擇縣市');
+  if (!isNonEmptyString(data.district)) throwValidation('請選擇鄉鎮區');
+  if (!isNonEmptyString(data.venue)) throwValidation('請輸入集合地點');
+  if (!isNonEmptyString(data.organizer)) throwValidation('請輸入主辦單位');
+  if (!isValidDateOnly(data.eventDate)) throwValidation('請輸入有效的活動日期');
+  if (!isValidDateOnly(data.registrationEnd)) throwValidation('請輸入有效的報名截止日期');
+  if (!isNonEmptyString(data.registrationUrl) || !data.registrationUrl.trim().startsWith('https://')) {
+    throwValidation('請輸入以 https:// 開頭的有效網址');
+  }
+  const distanceKm = isBlank(data.distanceKm) ? NaN : Number(data.distanceKm);
+  if (!Number.isFinite(distanceKm) || distanceKm <= 0) throwValidation('請輸入大於 0 的距離（公里）');
+
+  // 2. 選填欄位格式
+  const registrationStart = optionalText(data.registrationStart);
+  if (registrationStart !== null && !isValidDateOnly(registrationStart)) {
+    throwValidation('請輸入有效的報名開始日期');
+  }
+  const feeNtd = isBlank(data.feeNtd) ? null : Number(data.feeNtd);
+  if (feeNtd !== null && (!Number.isInteger(feeNtd) || feeNtd < 0)) {
+    throwValidation('報名費須為 0 以上的整數');
+  }
+  const startTime = optionalText(data.startTime);
+  if (startTime !== null && !START_TIME_PATTERN.test(startTime)) {
+    throwValidation('起跑時間格式須為 HH:mm');
+  }
+
+  // 3. 日期先後：報名開始 ≤ 報名截止 ≤ 活動日期（YYYY-MM-DD 可直接以字串比較）
+  if (registrationStart !== null && registrationStart > data.registrationEnd) {
+    throwValidation('報名開始日期不可晚於報名截止日期');
+  }
+  if (data.registrationEnd > data.eventDate) {
+    throwValidation('報名截止日期不可晚於活動日期');
+  }
+
+  const normalized = {
+    name: data.name.trim(),
+    category: data.category,
+    county: data.county.trim(),
+    district: data.district.trim(),
+    venue: data.venue.trim(),
+    organizer: data.organizer.trim(),
+    eventDate: data.eventDate,
+    registrationStart,
+    registrationEnd: data.registrationEnd,
+    registrationUrl: data.registrationUrl.trim(),
+    description: optionalText(data.description),
+    coverUrl: optionalText(data.coverUrl) ?? DEFAULT_COVER_URL,
+    divisionName: optionalText(data.divisionName),
+    distanceKm,
+    feeNtd,
+    startTime,
+  };
+
+  // 4. 長度不可超過 DB 欄位上限，避免寫入時變成 500
+  for (const [field, label, max] of TEXT_LENGTH_LIMITS) {
+    if (normalized[field] !== null && normalized[field].length > max) {
+      throwValidation(`${label}不可超過 ${max} 字`);
+    }
+  }
+
+  return normalized;
+}
+
+/**
+ * 後台賽事管理（A17～A23）的業務邏輯。
+ */
+class AdminEventService {
+  constructor({
+    eventRepo = eventRepository,
+    s3Service = s3StorageService,
+    nowFn = () => new Date(),
+    todayFn = getTodayInTaipei,
+  } = {}) {
+    this.eventRepo = eventRepo;
+    this.s3Service = s3Service;
+    this.nowFn = nowFn;
+    this.todayFn = todayFn;
+  }
+
+  /**
+   * 查詢未取消的賽事；不存在或已取消（CANCELLED）一律視為找不到。
+   * @param {*} id 路徑參數
+   * @returns {Promise<object>} 賽事 entity
+   */
+  async findActiveEvent(id) {
+    const event = await this.eventRepo.findEventById(parseEventId(id));
+    if (!event || event.status === 'CANCELLED') {
+      throw new AppError('找不到此賽事', 404, 'NOT_FOUND');
+    }
+    return event;
+  }
+
+  /**
+   * A17 後台賽事列表。
+   * @param {object} query request query
+   * @returns {Promise<{rows: object[], pagination: {page: number, pageSize: number, total: number},
+   *   statusCounts: object}>}
+   */
+  async listEvents(query = {}) {
+    const { status, category, county, source } = query;
+    if (status !== undefined && !ADMIN_LIST_STATUSES.includes(status)) throwValidation('賽事狀態篩選值無效');
+    if (category !== undefined && !EVENT_CATEGORIES.includes(category)) throwValidation('賽事分類篩選值無效');
+    if (source !== undefined && !EVENT_SOURCES.includes(source)) throwValidation('資料來源篩選值無效');
+
+    const { page, pageSize, offset } = parsePagination(query, { defaultPageSize: 8, maxPageSize: 50 });
+    // 空字串的篩選視為未帶，避免產生無意義的查詢條件
+    const filters = {
+      keyword: optionalText(query.keyword) ?? undefined,
+      category,
+      county: optionalText(county) ?? undefined,
+      source,
+    };
+
+    const [[events, total], counts] = await Promise.all([
+      this.eventRepo.findAdminEvents({ ...filters, status, limit: pageSize, offset }),
+      this.eventRepo.countAdminEventsByStatus(filters),
+    ]);
+
+    const all = Object.values(counts).reduce((sum, count) => sum + count, 0);
+    return {
+      rows: events.map(toAdminEventRow),
+      pagination: { page, pageSize, total },
+      statusCounts: { ALL: all, ...counts },
+    };
+  }
+
+  /**
+   * A18 後台賽事單筆。
+   * @param {*} id
+   * @returns {Promise<object>} AdminEventDetail
+   */
+  async getEvent(id) {
+    return toAdminEventDetail(await this.findActiveEvent(id));
+  }
+
+  /**
+   * A19 手動新增賽事：送出即發布。
+   * @param {object} body request body
+   * @param {{id: string|number}} operator 目前管理員
+   * @returns {Promise<object>} AdminEventDetail
+   */
+  async createEvent(body, operator) {
+    const fields = validateEventPayload(body);
+    const saved = await this.eventRepo.createEvent({
+      ...fields,
+      status: 'PUBLISHED',
+      source: 'MANUAL',
+      sourceName: null,
+      publishedAt: this.nowFn(),
+      creator: { id: operator.id },
+      updater: { id: operator.id },
+    });
+    // 重新查詢以載入 updater 關聯（updatedBy 需要暱稱）
+    return toAdminEventDetail(await this.eventRepo.findEventById(saved.id));
+  }
+
+  /**
+   * A20 編輯賽事內容：不改變狀態。
+   * @param {*} id
+   * @param {object} body request body
+   * @param {{id: string|number}} operator 目前管理員
+   * @returns {Promise<object>} AdminEventDetail
+   */
+  async updateEvent(id, body, operator) {
+    const event = await this.findActiveEvent(id);
+    if (!EDITABLE_STATUSES.includes(event.status)) {
+      throw new AppError('此狀態的賽事無法編輯', 409, 'EVENT_NOT_EDITABLE');
+    }
+    const fields = validateEventPayload(body);
+    await this.eventRepo.updateEvent(event.id, { ...fields, updater: { id: operator.id } });
+    return toAdminEventDetail(await this.eventRepo.findEventById(event.id));
+  }
+}
+
+module.exports = {
+  AdminEventService,
+  adminEventService: new AdminEventService(),
+  validateEventPayload,
+  parseEventId,
+  DEFAULT_COVER_URL,
+};
