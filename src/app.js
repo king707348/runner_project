@@ -2,8 +2,9 @@ const express = require('express');
 const cors = require('cors');
 const swaggerUi = require('swagger-ui-express');
 const openApiSpec = require('./openapi');
+const { buildCorsOptions } = require('./config/cors');
 const authRouter = require('./routes/auth');
-const adminRouter = require('./routes/admin.routes');
+const apiRouter = require('./routes');
 const { AppDataSource } = require('../db/data-source');
 const requestLogger = require('./middlewares/request-logger');
 const notFound = require('./middlewares/not-found');
@@ -14,14 +15,11 @@ const app = express();
 
 // 請求紀錄必須最先註冊，才能涵蓋後續所有 middleware 與路由
 app.use(requestLogger);
-app.use(cors({
-  // 允許的來源由環境變數控制，未設定時開放所有來源
-  origin: process.env.CORS_ORIGIN || '*',
-}));
+// 允許的來源由環境變數 CORS_ORIGIN 控制（詳見 config/cors.js）
+app.use(cors(buildCorsOptions()));
 // 解析 JSON request body
 app.use(express.json());
 app.use('/auth', authRouter);
-app.use('/admin', adminRouter);
 
 // 根路徑：確認 API 有回應
 app.get('/', (req, res) => {
@@ -60,7 +58,13 @@ app.get('/api-docs.json', (req, res) => {
 });
 
 // Swagger UI 互動式 API 文件
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec, {
+  // 重新整理頁面後保留 Authorize 填入的 token，不必每次重貼
+  swaggerOptions: { persistAuthorization: true },
+}));
+
+// 業務 API（/me、/admin）與 /auth 相同，直接掛在根路徑，不加 /api/v1 前綴
+app.use(apiRouter);
 
 // 404 與全域錯誤處理必須放在所有路由之後
 app.use(notFound);

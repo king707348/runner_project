@@ -24,6 +24,21 @@ function isValidPassword(value) {
     && /\d/.test(value);
 }
 
+/** 暱稱長度限制（與前端 SignupView / ProfileView 一致） */
+const NICKNAME_MIN_LENGTH = 2;
+const NICKNAME_MAX_LENGTH = 20;
+
+/**
+ * 暱稱規則：去除前後空白後 2～20 字。
+ * @param {*} value
+ * @returns {boolean}
+ */
+function isValidNickname(value) {
+  if (typeof value !== 'string') return false;
+  const { length } = value.trim();
+  return length >= NICKNAME_MIN_LENGTH && length <= NICKNAME_MAX_LENGTH;
+}
+
 /**
  * 是否為正整數（接受 "3" 這種數字字串，方便檢查 query string）。
  * @param {*} value
@@ -74,6 +89,9 @@ function parsePagination(query = {}, options = {}) {
 module.exports = {
   isNonEmptyString,
   isValidPassword,
+  NICKNAME_MIN_LENGTH,
+  NICKNAME_MAX_LENGTH,
+  isValidNickname,
   isPositiveInteger,
   isValidDate,
   isUuid,
