@@ -13,6 +13,16 @@ const errorHandler = require('./middlewares/error-handler');
 // Express 應用程式實例（僅建立與設定，監聽由 bin/www.js 負責，方便測試）
 const app = express();
 
+// 信任反向代理層數（預設 1，可透過 TRUST_PROXY 環境變數依部署拓樸調整，如 0/false/1/2）
+function resolveTrustProxy(raw = process.env.TRUST_PROXY) {
+  if (raw === undefined || raw === '') return 1;
+  if (raw === 'false' || raw === '0') return false;
+  if (raw === 'true') return true;
+  if (/^\d+$/.test(raw)) return Number(raw);
+  return raw;
+}
+app.set('trust proxy', resolveTrustProxy());
+
 // 請求紀錄必須最先註冊，才能涵蓋後續所有 middleware 與路由
 app.use(requestLogger);
 // 允許的來源由環境變數 CORS_ORIGIN 控制（詳見 config/cors.js）
