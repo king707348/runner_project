@@ -374,6 +374,147 @@ module.exports = {
                     404: errorResponse('找不到此會員（NOT_FOUND）')
                 }
             }
+        },
+
+        // ===== 前台路線推薦 =====
+        '/routes/recommendations': {
+            get: {
+                tags: ['Routes'],
+                summary: '取得推薦跑步路線清單',
+                description: '依據縣市行政區（county）或 GPS 經緯度（lat 與 lng，搜尋半徑 30 公里內）推薦跑步路線，支援距離容差篩選與記憶體快取。',
+                parameters: [
+                    {
+                        name: 'county',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'string', example: '臺北市' },
+                        description: '縣市名稱（未提供 lat 與 lng 時必填；會自動將「台」正規化為「臺」並採完全比對）'
+                    },
+                    {
+                        name: 'district',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'string', example: '文山區' },
+                        description: '行政區名稱（同行政區路線將優先排序）'
+                    },
+                    {
+                        name: 'lat',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: -90, maximum: 90, example: 25.0478 },
+                        description: '使用者目前位置緯度（須與 lng 成對提供，僅篩選起點 30 公里內之路線）'
+                    },
+                    {
+                        name: 'lng',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: -180, maximum: 180, example: 121.517 },
+                        description: '使用者目前位置經度（須與 lat 成對提供，僅篩選起點 30 公里內之路線）'
+                    },
+                    {
+                        name: 'targetDistance',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: 0, exclusiveMinimum: true, example: 5.0 },
+                        description: '目標跑步距離（公里，須為大於 0 之十進位數字；未提供時不依距離篩選）'
+                    },
+                    {
+                        name: 'toleranceKm',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: 0, default: 2.0, example: 2.0 },
+                        description: '距離容差範圍（公里，須為大於等於 0 之十進位數字；搭配 targetDistance 使用，範圍內無符合路線時回傳空陣列）'
+                    },
+                    {
+                        name: 'limit',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'integer', minimum: 1, maximum: 20, default: 4, example: 4 },
+                        description: '最多回傳筆數（1～20 之正整數，超過 20 回傳 400）'
+                    }
+                ],
+                responses: {
+                    200: okResponse('成功取得推薦路線清單', {
+                        type: 'object',
+                        properties: {
+                            origin: {
+                                type: 'object',
+                                description: '查詢起點條件。未提供的欄位固定回傳 null。',
+                                properties: {
+                                    county: { type: 'string', nullable: true, example: '臺北市', description: '正規化後的縣市名稱（未提供時為 null）' },
+                                    district: { type: 'string', nullable: true, example: '文山區', description: '正規化後的行政區名稱（未提供時為 null）' },
+                                    lat: { type: 'number', nullable: true, example: null, description: '查詢緯度（未提供經緯度查詢時為 null）' },
+                                    lng: { type: 'number', nullable: true, example: null, description: '查詢經度（未提供經緯度查詢時為 null）' }
+                                }
+                            },
+                            cached: { type: 'boolean', example: false },
+                            routes: {
+                                type: 'array',
+                                items: {
+                                    type: 'object',
+                                    properties: {
+                                        id: { type: 'string', example: 'biji_B0500874_B580_423B_B6AF_FAB1A82F3213' },
+                                        name: { type: 'string', example: '【選手路線】公館景美河濱' },
+                                        distanceKm: { type: 'number', example: 5.01 },
+                                        county: { type: 'string', example: '臺北市' },
+                                        district: { type: 'string', example: '文山區' },
+                                        surface: { type: 'array', items: { type: 'string' } },
+                                        start: {
+                                            type: 'object',
+                                            properties: {
+                                                name: { type: 'string', example: '【選手路線】公館景美河濱 起點' },
+                                                note: { type: 'string', example: '' },
+                                                lat: { type: 'number', nullable: true, example: 25.004459274932742 },
+                                                lng: { type: 'number', nullable: true, example: 121.53491537086666 }
+                                            }
+                                        },
+                                        end: {
+                                            type: 'object',
+                                            properties: {
+                                                name: { type: 'string', example: '【選手路線】公館景美河濱 終點' },
+                                                note: { type: 'string', example: '' },
+                                                lat: { type: 'number', nullable: true, example: 25.010363906621933 },
+                                                lng: { type: 'number', nullable: true, example: 121.53002738021314 }
+                                            }
+                                        },
+                                        loop: { type: 'boolean', example: false },
+                                        path: {
+                                            type: 'array',
+                                            description: '路線軌跡座標陣列，每個節點為 [lat, lng]',
+                                            items: {
+                                                type: 'array',
+                                                minItems: 2,
+                                                maxItems: 2,
+                                                items: { type: 'number' }
+                                            },
+                                            example: [[25.004459, 121.534915], [25.010364, 121.530027]]
+                                        },
+                                        description: { type: 'string' },
+                                        coverUrl: {
+                                            type: 'string',
+                                            example: '/images/cover-meadow.jpg',
+                                            description: '前端靜態封面圖相對路徑'
+                                        },
+                                        source: {
+                                            type: 'object',
+                                            properties: {
+                                                name: { type: 'string', example: '運動筆記跑步路線專區' },
+                                                url: { type: 'string', example: 'https://running.biji.co/index.php?q=route' }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }),
+                    400: errorResponse('查詢參數驗證失敗', {
+                        validationError: ['VALIDATION_ERROR', '請提供縣市（county）或提供經緯度座標（lat 與 lng）']
+                    }),
+                    429: errorResponse('查詢過於頻繁（每分鐘最多 60 次）', {
+                        rateLimited: ['RATE_LIMITED', '查詢過於頻繁，每分鐘最多 60 次']
+                    })
+                }
+            }
         }
     },
     components: {
