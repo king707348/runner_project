@@ -12,6 +12,9 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
+# 建立 log 目錄並交給 node 使用者，否則非 root 無法寫入
+RUN mkdir -p logs && chown node:node logs
+
 # 以非 root 使用者執行，降低風險
 USER node
 

@@ -2,20 +2,57 @@
  * OpenAPI 3.0 規格定義，提供 Swagger UI（/api-docs）與 /api-docs.json 使用。
  * 新增 API 路由時，請同步在 paths 中補上對應說明。
  */
+/**
+ * 產生 JSON request body 定義。
+ * @param {object} schema
+ */
+function jsonBody(schema) {
+    return { required: true, content: { 'application/json': { schema } } }
+}
+
+/**
+ * 產生成功回應定義（外層包 { success: true, data }）。
+ * @param {string} description
+ * @param {object} dataSchema data 欄位的 schema
+ */
+function okResponse(description, dataSchema) {
+    return {
+        description,
+        content: {
+            'application/json': {
+                schema: {
+                    type: 'object',
+                    properties: { success: { type: 'boolean', example: true }, data: dataSchema }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 產生失敗回應定義（統一 ErrorBody 格式）。
+ * @param {string} description
+ * @param {Record<string, [string, string]>} [examples] 範例名稱對應 [code, message]，供 Swagger UI 切換顯示
+ */
+function errorResponse(description, examples) {
+    const media = { schema: { $ref: '#/components/schemas/ErrorBody' } }
+    if (examples) {
+        media.examples = Object.fromEntries(
+            Object.entries(examples).map(([name, [code, message]]) => [
+                name,
+                { value: { success: false, message, code } }
+            ])
+        )
+    }
+    return { description, content: { 'application/json': media } }
+}
+
 module.exports = {
     openapi: '3.0.3',
     info: {
         title: 'Runner Project API',
-        version: '1.0.0'
-    },
-    components: {
-        securitySchemes: {
-            bearerAuth: {
-                type: 'http',
-                scheme: 'bearer',
-                bearerFormat: 'JWT'
-            }
-        }
+        // 與 package.json 同步，避免 semantic-release 升版後文件版本落後
+        version: require('../package.json').version
     },
     paths: {
         // GET /：API 存活檢查
@@ -61,6 +98,21 @@ module.exports = {
                                 }
                             }
                         }
+                    },
+                    500: {
+                        description: 'Database connection check failed',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        status: { type: 'string', example: 'error' },
+                                        statusCode: { type: 'integer', example: 500 },
+                                        message: { type: 'string', example: 'database connection check failed' }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -77,7 +129,7 @@ module.exports = {
                                 required: ['email', 'nickname', 'password'],
                                 properties: {
                                     email: { type: 'string', format: 'email', example: 'runner@example.com' },
-                                    nickname: { type: 'string', example: 'Runner' },
+                                    nickname: { type: 'string', example: 'Runner', description: '去除前後空白後 2～20 字' },
                                     password: {
                                         type: 'string',
                                         format: 'password',
@@ -100,69 +152,21 @@ module.exports = {
                                     type: 'object',
                                     properties: {
                                         success: { type: 'boolean', example: true },
-                                        data: {
-                                            type: 'object',
-                                            properties: {
-                                                id: { type: 'string', example: '1' },
-                                                email: { type: 'string', example: 'runner@example.com' },
-                                                nickname: { type: 'string', example: 'Runner' }
-                                            }
-                                        }
+                                        data: { $ref: '#/components/schemas/User' }
                                     }
                                 }
                             }
                         }
                     },
-                    400: {
-                        description: 'Missing required fields, invalid registration data, or Gmail address',
-                        content: {
-                            'application/json': {
-                                schema: {
-                                    type: 'object',
-                                    properties: {
-                                        success: { type: 'boolean', example: false },
-                                        message: { type: 'string', example: 'email、nickname、password 為必填' },
-                                        code: {
-                                            type: 'string',
-                                            enum: ['VALIDATION_ERROR', 'GOOGLE_ACCOUNT', 'INVALID_PASSWORD'],
-                                            example: 'VALIDATION_ERROR'
-                                        }
-                                    }
-                                },
-                                examples: {
-                                    googleAccount: {
-                                        value: {
-                                            success: false,
-                                            message: '此為 Gmail 帳號，請使用 Google 登入',
-                                            code: 'GOOGLE_ACCOUNT'
-                                        }
-                                    },
-                                    invalidPassword: {
-                                        value: {
-                                            success: false,
-                                            message: '密碼需為 8～72 字，且至少包含一個英文字母與一個數字',
-                                            code: 'INVALID_PASSWORD'
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    409: {
-                        description: 'Email is already registered',
-                        content: {
-                            'application/json': {
-                                schema: {
-                                    type: 'object',
-                                    properties: {
-                                        success: { type: 'boolean', example: false },
-                                        message: { type: 'string', example: '此 Email 已被註冊' },
-                                        code: { type: 'string', example: 'EMAIL_EXISTS' }
-                                    }
-                                }
-                            }
-                        }
-                    },
+                    400: errorResponse('Missing required fields, invalid registration data, or Gmail address', {
+                        validationError: ['VALIDATION_ERROR', 'email、nickname、password 為必填'],
+                        invalidNickname: ['VALIDATION_ERROR', '暱稱需為 2～20 字'],
+                        googleAccount: ['GOOGLE_ACCOUNT', '此為 Gmail 帳號，請使用 Google 登入'],
+                        invalidPassword: ['INVALID_PASSWORD', '密碼需為 8～72 字，且至少包含一個英文字母與一個數字']
+                    }),
+                    409: errorResponse('Email is already registered', {
+                        emailExists: ['EMAIL_EXISTS', '此 Email 已被註冊']
+                    }),
                     500: {
                         description: 'Internal server error'
                     }
@@ -201,18 +205,7 @@ module.exports = {
                                             properties: {
                                                 message: { type: 'string', example: 'Login successful' },
                                                 token: { type: 'string', example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...' },
-                                                user: {
-                                                    type: 'object',
-                                                    required: ['nickname', 'email', 'role', 'hasOauth', 'mustChangePassword', 'createdAt'],
-                                                    properties: {
-                                                        nickname: { type: 'string', example: 'Runner' },
-                                                        email: { type: 'string', format: 'email', example: 'runner@example.com' },
-                                                        role: { type: 'string', enum: ['USER', 'ADMIN'], example: 'USER' },
-                                                        hasOauth: { type: 'boolean', example: false },
-                                                        mustChangePassword: { type: 'boolean', example: false },
-                                                        createdAt: { type: 'string', format: 'date-time', example: '2026-11-26T08:00:00.000Z' }
-                                                    }
-                                                }
+                                                user: { $ref: '#/components/schemas/User' }
                                             }
                                         }
                                     }
@@ -220,44 +213,13 @@ module.exports = {
                             }
                         }
                     },
-                    400: {
-                        description: 'Email or password is missing'
-                    },
-                    401: {
-                        description: 'Invalid credentials or Google OAuth account',
-                        content: {
-                            'application/json': {
-                                schema: {
-                                    type: 'object',
-                                    properties: {
-                                        success: { type: 'boolean', example: false },
-                                        message: { type: 'string', example: '帳號或密碼錯誤' },
-                                        code: {
-                                            type: 'string',
-                                            enum: ['INVALID_CREDENTIALS', 'GOOGLE_ACCOUNT'],
-                                            example: 'INVALID_CREDENTIALS'
-                                        }
-                                    }
-                                },
-                                examples: {
-                                    invalidCredentials: {
-                                        value: {
-                                            success: false,
-                                            message: '帳號或密碼錯誤',
-                                            code: 'INVALID_CREDENTIALS'
-                                        }
-                                    },
-                                    googleAccount: {
-                                        value: {
-                                            success: false,
-                                            message: '此為 Gmail 帳號，請使用 Google 登入',
-                                            code: 'GOOGLE_ACCOUNT'
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
+                    400: errorResponse('Email or password is missing', {
+                        validationError: ['VALIDATION_ERROR', 'email、password 為必填']
+                    }),
+                    401: errorResponse('Invalid credentials or Google OAuth account', {
+                        invalidCredentials: ['INVALID_CREDENTIALS', '帳號或密碼錯誤'],
+                        googleAccount: ['GOOGLE_ACCOUNT', '此為 Gmail 帳號，請使用 Google 登入']
+                    }),
                     500: {
                         description: 'Internal server error'
                     }
@@ -377,9 +339,74 @@ module.exports = {
                 }
             }
         },
+        // ===== 目前登入者（A07–A10）=====
+        '/me': {
+            get: {
+                tags: ['Me'],
+                summary: '取得目前登入者資料',
+                security: [{ bearerAuth: [] }],
+                responses: {
+                    200: okResponse('成功', { $ref: '#/components/schemas/User' }),
+                    401: errorResponse('未登入或 token 失效（UNAUTHORIZED）')
+                }
+            },
+            patch: {
+                tags: ['Me'],
+                summary: '修改暱稱',
+                security: [{ bearerAuth: [] }],
+                requestBody: jsonBody({
+                    type: 'object',
+                    required: ['nickname'],
+                    properties: { nickname: { type: 'string', example: '新暱稱', description: '去除前後空白後 2～20 字' } }
+                }),
+                responses: {
+                    200: okResponse('成功，回傳更新後的完整 User', { $ref: '#/components/schemas/User' }),
+                    400: errorResponse('暱稱長度不符（VALIDATION_ERROR）'),
+                    401: errorResponse('未登入（UNAUTHORIZED）')
+                }
+            },
+            delete: {
+                tags: ['Me'],
+                summary: '刪除自己的帳號（管理員不可刪除自己）',
+                security: [{ bearerAuth: [] }],
+                responses: {
+                    200: okResponse('刪除成功', { type: 'object', nullable: true, example: null }),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('管理員不可刪除自己（ADMIN_CANNOT_DELETE_SELF）')
+                }
+            }
+        },
+        '/me/password': {
+            put: {
+                tags: ['Me'],
+                summary: '修改密碼；成功後舊 token 全部失效，請把回應的新 token 重新填入 Authorize',
+                security: [{ bearerAuth: [] }],
+                requestBody: jsonBody({
+                    type: 'object',
+                    required: ['currentPassword', 'newPassword'],
+                    properties: {
+                        currentPassword: { type: 'string', example: 'Abcd1234', description: '臨時密碼登入時填臨時密碼' },
+                        newPassword: { type: 'string', example: 'Newpass99', description: '至少 8 碼，需含英文與數字，且不可與目前密碼相同' }
+                    }
+                }),
+                responses: {
+                    200: okResponse('成功（同時以 Set-Cookie 覆寫前端的 pacer_token）', {
+                        type: 'object',
+                        properties: {
+                            mustChangePassword: { type: 'boolean', example: false },
+                            token: { type: 'string', example: 'eyJhbGciOiJIUzI1NiIs...' }
+                        }
+                    }),
+                    400: errorResponse('WRONG_PASSWORD / VALIDATION_ERROR / NO_PASSWORD_ACCOUNT'),
+                    401: errorResponse('未登入（UNAUTHORIZED）')
+                }
+            }
+        },
+
         // POST /admin/crawl-jobs：管理員手動觸發賽事爬蟲
         '/admin/crawl-jobs': {
             post: {
+                tags: ['Admin Crawl'],
                 summary: '手動觸發賽事爬蟲並匯入 events table（僅管理者）',
                 description: '需攜帶有效的 ADMIN 角色 JWT。執行爬蟲抓取賽事並將封面圖存至 S3，新匯入賽事狀態一律為未審核 (PENDING)。',
                 security: [{ bearerAuth: [] }],
@@ -402,72 +429,238 @@ module.exports = {
                     }
                 },
                 responses: {
-                    201: {
-                        description: '爬蟲執行完成並匯入資料',
-                        content: {
-                            'application/json': {
-                                schema: {
+                    201: okResponse('爬蟲執行完成並匯入資料', {
+                        type: 'object',
+                        properties: {
+                            jobId: { type: 'string', nullable: true, example: '1' },
+                            status: { type: 'string', enum: ['RUNNING', 'SUCCESS', 'NO_NEW', 'FAILED'], example: 'SUCCESS' },
+                            summary: {
+                                type: 'object',
+                                properties: {
+                                    fetchedCount: { type: 'integer', example: 10 },
+                                    submittedCount: { type: 'integer', example: 8 },
+                                    skippedCount: { type: 'integer', example: 2 }
+                                }
+                            },
+                            insertedEvents: { type: 'array', items: { type: 'object' } },
+                            skippedEvents: { type: 'array', items: { type: 'object' } }
+                        }
+                    }),
+                    400: errorResponse('請求參數格式錯誤', {
+                        validationError: ['VALIDATION_ERROR', 'maxItems 必須為正整數']
+                    }),
+                    401: errorResponse('未提供或無效的 JWT 認證權杖', {
+                        unauthorized: ['UNAUTHORIZED', '未提供認證權杖，請先登入'],
+                        invalidToken: ['INVALID_TOKEN', '無效或已過期的認證權杖'],
+                        tokenRevoked: ['TOKEN_REVOKED', '認證權杖已失效，請重新登入']
+                    }),
+                    403: errorResponse('無權限（非 ADMIN 角色）', {
+                        forbidden: ['FORBIDDEN', '權限不足，只有 admin 才可以執行此操作']
+                    }),
+                    409: errorResponse('已有爬蟲任務正在執行中', {
+                        alreadyRunning: ['CRAWL_JOB_ALREADY_RUNNING', '已有爬蟲任務正在執行中，請稍後再試']
+                    })
+                }
+            }
+        },
+
+        // ===== 後台會員管理（A25–A27）=====
+        '/admin/users/{id}/temp-password': {
+            post: {
+                tags: ['Admin Users'],
+                summary: '為會員產生臨時密碼（重設密碼）；會員下次登入需立即改密碼',
+                security: [{ bearerAuth: [] }],
+                parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' }, example: 1 }],
+                responses: {
+                    201: okResponse('產生成功；臨時密碼只會出現這一次', {
+                        type: 'object',
+                        properties: {
+                            userId: { type: 'integer', example: 1 },
+                            nickname: { type: 'string', example: '阿明愛慢跑' },
+                            tempPassword: { type: 'string', example: 'Pcr-7K2q-9Xm' }
+                        }
+                    }),
+                    400: errorResponse('Google 會員沒有密碼（NO_PASSWORD_ACCOUNT）'),
+                    401: errorResponse('未登入（UNAUTHORIZED）'),
+                    403: errorResponse('非管理員（FORBIDDEN）'),
+                    404: errorResponse('找不到此會員（NOT_FOUND）')
+                }
+            }
+        },
+
+        // ===== 前台路線推薦 =====
+        '/routes/recommendations': {
+            get: {
+                tags: ['Routes'],
+                summary: '取得推薦跑步路線清單',
+                description: '依據縣市行政區（county）或 GPS 經緯度（lat 與 lng，搜尋半徑 30 公里內）推薦跑步路線，支援距離容差篩選與記憶體快取。',
+                parameters: [
+                    {
+                        name: 'county',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'string', example: '臺北市' },
+                        description: '縣市名稱（未提供 lat 與 lng 時必填；會自動將「台」正規化為「臺」並採完全比對）'
+                    },
+                    {
+                        name: 'district',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'string', example: '文山區' },
+                        description: '行政區名稱（同行政區路線將優先排序）'
+                    },
+                    {
+                        name: 'lat',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: -90, maximum: 90, example: 25.0478 },
+                        description: '使用者目前位置緯度（須與 lng 成對提供，僅篩選起點 30 公里內之路線）'
+                    },
+                    {
+                        name: 'lng',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: -180, maximum: 180, example: 121.517 },
+                        description: '使用者目前位置經度（須與 lat 成對提供，僅篩選起點 30 公里內之路線）'
+                    },
+                    {
+                        name: 'targetDistance',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: 0, exclusiveMinimum: true, example: 5.0 },
+                        description: '目標跑步距離（公里，須為大於 0 之十進位數字；未提供時不依距離篩選）'
+                    },
+                    {
+                        name: 'toleranceKm',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: 0, default: 2.0, example: 2.0 },
+                        description: '距離容差範圍（公里，須為大於等於 0 之十進位數字；搭配 targetDistance 使用，範圍內無符合路線時回傳空陣列）'
+                    },
+                    {
+                        name: 'limit',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'integer', minimum: 1, maximum: 20, default: 4, example: 4 },
+                        description: '最多回傳筆數（1～20 之正整數，超過 20 回傳 400）'
+                    }
+                ],
+                responses: {
+                    200: okResponse('成功取得推薦路線清單', {
+                        type: 'object',
+                        properties: {
+                            origin: {
+                                type: 'object',
+                                description: '查詢起點條件。未提供的欄位固定回傳 null。',
+                                properties: {
+                                    county: { type: 'string', nullable: true, example: '臺北市', description: '正規化後的縣市名稱（未提供時為 null）' },
+                                    district: { type: 'string', nullable: true, example: '文山區', description: '正規化後的行政區名稱（未提供時為 null）' },
+                                    lat: { type: 'number', nullable: true, example: null, description: '查詢緯度（未提供經緯度查詢時為 null）' },
+                                    lng: { type: 'number', nullable: true, example: null, description: '查詢經度（未提供經緯度查詢時為 null）' }
+                                }
+                            },
+                            cached: { type: 'boolean', example: false },
+                            routes: {
+                                type: 'array',
+                                items: {
                                     type: 'object',
                                     properties: {
-                                        success: { type: 'boolean', example: true },
-                                        data: {
+                                        id: { type: 'string', example: 'biji_B0500874_B580_423B_B6AF_FAB1A82F3213' },
+                                        name: { type: 'string', example: '【選手路線】公館景美河濱' },
+                                        distanceKm: { type: 'number', example: 5.01 },
+                                        county: { type: 'string', example: '臺北市' },
+                                        district: { type: 'string', example: '文山區' },
+                                        surface: { type: 'array', items: { type: 'string' } },
+                                        start: {
                                             type: 'object',
                                             properties: {
-                                                jobId: { type: 'string', nullable: true, example: '1' },
-                                                status: { type: 'string', enum: ['RUNNING', 'SUCCESS', 'NO_NEW', 'FAILED'], example: 'SUCCESS' },
-                                                summary: {
-                                                    type: 'object',
-                                                    properties: {
-                                                        fetchedCount: { type: 'integer', example: 10 },
-                                                        submittedCount: { type: 'integer', example: 8 },
-                                                        skippedCount: { type: 'integer', example: 2 }
-                                                    }
-                                                },
-                                                insertedEvents: { type: 'array', items: { type: 'object' } },
-                                                skippedEvents: { type: 'array', items: { type: 'object' } }
+                                                name: { type: 'string', example: '【選手路線】公館景美河濱 起點' },
+                                                note: { type: 'string', example: '' },
+                                                lat: { type: 'number', nullable: true, example: 25.004459274932742 },
+                                                lng: { type: 'number', nullable: true, example: 121.53491537086666 }
+                                            }
+                                        },
+                                        end: {
+                                            type: 'object',
+                                            properties: {
+                                                name: { type: 'string', example: '【選手路線】公館景美河濱 終點' },
+                                                note: { type: 'string', example: '' },
+                                                lat: { type: 'number', nullable: true, example: 25.010363906621933 },
+                                                lng: { type: 'number', nullable: true, example: 121.53002738021314 }
+                                            }
+                                        },
+                                        loop: { type: 'boolean', example: false },
+                                        path: {
+                                            type: 'array',
+                                            description: '路線軌跡座標陣列，每個節點為 [lat, lng]',
+                                            items: {
+                                                type: 'array',
+                                                minItems: 2,
+                                                maxItems: 2,
+                                                items: { type: 'number' }
+                                            },
+                                            example: [[25.004459, 121.534915], [25.010364, 121.530027]]
+                                        },
+                                        description: { type: 'string' },
+                                        coverUrl: {
+                                            type: 'string',
+                                            example: '/images/cover-meadow.jpg',
+                                            description: '前端靜態封面圖相對路徑'
+                                        },
+                                        source: {
+                                            type: 'object',
+                                            properties: {
+                                                name: { type: 'string', example: '運動筆記跑步路線專區' },
+                                                url: { type: 'string', example: 'https://running.biji.co/index.php?q=route' }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    },
-                    400: {
-                        description: '請求參數格式錯誤'
-                    },
-                    401: {
-                        description: '未提供或無效的 JWT 認證權杖'
-                    },
-                    403: {
-                        description: '無權限（非 ADMIN 角色）',
-                        content: {
-                            'application/json': {
-                                schema: {
-                                    type: 'object',
-                                    properties: {
-                                        success: { type: 'boolean', example: false },
-                                        message: { type: 'string', example: '權限不足，只有 admin 才可以執行此操作' },
-                                        code: { type: 'string', example: 'FORBIDDEN' }
-                                    }
-                                }
-                            }
+                    }),
+                    400: errorResponse('查詢參數驗證失敗', {
+                        validationError: ['VALIDATION_ERROR', '請提供縣市（county）或提供經緯度座標（lat 與 lng）']
+                    }),
+                    429: errorResponse('查詢過於頻繁（每分鐘最多 60 次）', {
+                        rateLimited: ['RATE_LIMITED', '查詢過於頻繁，每分鐘最多 60 次']
+                    })
+                }
+            }
+        }
+    },
+    components: {
+        securitySchemes: {
+            // 右上角 Authorize 只需貼上 token 本身，不用加 Bearer 前綴
+            bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }
+        },
+        schemas: {
+            User: {
+                type: 'object',
+                properties: {
+                    id: { type: 'integer', example: 1 },
+                    nickname: { type: 'string', example: '測試管理員' },
+                    email: { type: 'string', example: 'admin-dev@pacer.com' },
+                    role: { type: 'string', enum: ['USER', 'ADMIN'] },
+                    authProvider: { type: 'string', enum: ['PASSWORD', 'GOOGLE'] },
+                    google: {
+                        type: 'object',
+                        properties: {
+                            linked: { type: 'boolean' },
+                            email: { type: 'string', nullable: true },
+                            needsReauth: { type: 'boolean' }
                         }
                     },
-                    409: {
-                        description: '已有爬蟲任務正在執行中',
-                        content: {
-                            'application/json': {
-                                schema: {
-                                    type: 'object',
-                                    properties: {
-                                        success: { type: 'boolean', example: false },
-                                        message: { type: 'string', example: '已有爬蟲任務正在執行中，請稍後再試' },
-                                        code: { type: 'string', example: 'CRAWL_JOB_ALREADY_RUNNING' }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    mustChangePassword: { type: 'boolean' },
+                    createdAt: { type: 'string', format: 'date-time' }
+                }
+            },
+            ErrorBody: {
+                type: 'object',
+                properties: {
+                    success: { type: 'boolean', example: false },
+                    message: { type: 'string', example: '暱稱需為 2～20 字' },
+                    code: { type: 'string', example: 'VALIDATION_ERROR' }
                 }
             }
         }

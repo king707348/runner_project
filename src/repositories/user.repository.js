@@ -48,6 +48,19 @@ class UserRepository {
   }
 
   /**
+   * 依 id 查詢使用者，並額外取出 passwordHash（預設 select: false），供密碼比對使用。
+   * 回傳資料含密碼雜湊，切勿直接回給前端。
+   */
+  async findUserWithPasswordById(id, manager) {
+    const repo = this.getRepository(manager);
+    return repo
+      .createQueryBuilder('user')
+      .addSelect('user.passwordHash')
+      .where('user.id = :id', { id })
+      .getOne();
+  }
+
+  /**
    * 依 Email 查詢登入所需資料，額外選取預設隱藏的密碼雜湊。
    */
   async findUserByEmailForLogin(email, manager) {

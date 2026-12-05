@@ -1,6 +1,7 @@
 const AppError = require('../utils/app-error')
 const { success } = require('../utils/response')
-const { isNonEmptyString, isValidPassword } = require('../utils/validators')
+const { isNonEmptyString, isValidPassword, isValidNickname, NICKNAME_MIN_LENGTH, NICKNAME_MAX_LENGTH } = require('../utils/validators')
+const { toPublicUser } = require('../mappers/user.mapper')
 const authService = require('../services/auth.service')
 
 async function register(req, res) {
@@ -19,8 +20,9 @@ async function register(req, res) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
         throw new AppError('Email 格式不正確', 400, 'VALIDATION_ERROR')
     }
-    if (normalizedNickname.length > 50) {
-        throw new AppError('暱稱最多 50 字', 400, 'VALIDATION_ERROR')
+    // 與修改暱稱（PATCH /me）共用同一個規則
+    if (!isValidNickname(normalizedNickname)) {
+        throw new AppError(`暱稱需為 ${NICKNAME_MIN_LENGTH}～${NICKNAME_MAX_LENGTH} 字`, 400, 'VALIDATION_ERROR')
     }
 
     const user = await authService.register({
@@ -29,11 +31,8 @@ async function register(req, res) {
         password,
     })
 
-    return success(res, {
-        id: user.id,
-        email: user.email,
-        nickname: user.nickname,
-    }, 201)
+    // 與登入、/me 回傳相同的 User 格式（id 為數字）
+    return success(res, toPublicUser(user), 201)
 }
 
 async function login(req, res) {

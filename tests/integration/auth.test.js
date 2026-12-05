@@ -113,8 +113,7 @@ test('POST /auth/register returns a validation error when email is missing', asy
     assert.equal(response.status, 400)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: 'email、nickname、password 為必填',
-        code: 'VALIDATION_ERROR',
+        message: 'email、nickname、password 為必填', code: 'VALIDATION_ERROR',
     })
 })
 
@@ -128,8 +127,7 @@ test('POST /auth/register returns a validation error when nickname is missing', 
     assert.equal(response.status, 400)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: 'email、nickname、password 為必填',
-        code: 'VALIDATION_ERROR',
+        message: 'email、nickname、password 為必填', code: 'VALIDATION_ERROR',
     })
 })
 
@@ -147,8 +145,7 @@ test('POST /auth/register rejects a password that does not meet the password rul
     assert.equal(response.status, 400)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '密碼需為 8～72 字，且至少包含一個英文字母與一個數字',
-        code: 'INVALID_PASSWORD',
+        message: '密碼需為 8～72 字，且至少包含一個英文字母與一個數字', code: 'INVALID_PASSWORD',
     })
     assert.equal(emailLookupCount, 0)
     assert.equal(createdUser, undefined)
@@ -168,27 +165,7 @@ test('POST /auth/register rejects an invalid email format', async () => {
     assert.equal(response.status, 400)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: 'Email 格式不正確',
-        code: 'VALIDATION_ERROR',
-    })
-})
-
-test('POST /auth/register rejects nicknames longer than 50 characters', async () => {
-    const response = await fetch(`${baseUrl}/auth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            email: 'runner@example.com',
-            nickname: 'R'.repeat(51),
-            password: 'password123',
-        }),
-    })
-
-    assert.equal(response.status, 400)
-    assert.deepEqual(await response.json(), {
-        success: false,
-        message: '暱稱最多 50 字',
-        code: 'VALIDATION_ERROR',
+        message: 'Email 格式不正確', code: 'VALIDATION_ERROR',
     })
 })
 
@@ -208,8 +185,7 @@ test('POST /auth/register returns a conflict for an existing email', async () =>
     assert.equal(response.status, 409)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '此 Email 已被註冊',
-        code: 'EMAIL_EXISTS',
+        message: '此 Email 已被註冊', code: 'EMAIL_EXISTS',
     })
     assert.equal(createdUser, undefined)
 })
@@ -225,8 +201,7 @@ test('POST /auth/register rejects Gmail domains before querying for existing acc
         assert.equal(response.status, 400)
         assert.deepEqual(await response.json(), {
             success: false,
-            message: '此為 Gmail 帳號，請使用 Google 登入',
-            code: 'GOOGLE_ACCOUNT',
+            message: '此為 Gmail 帳號，請使用 Google 登入', code: 'GOOGLE_ACCOUNT',
         })
     }
     assert.equal(emailLookupCount, 0)
@@ -254,8 +229,7 @@ test('POST /auth/register returns a conflict for a concurrent duplicate email', 
     assert.equal(response.status, 409)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '此 Email 已被註冊',
-        code: 'EMAIL_EXISTS',
+        message: '此 Email 已被註冊', code: 'EMAIL_EXISTS',
     })
 })
 
@@ -274,9 +248,14 @@ test('POST /auth/register hashes the password and returns only public user field
     assert.deepEqual(await response.json(), {
         success: true,
         data: {
-            id: '2',
-            email: 'runner@example.com',
+            id: 2,
             nickname: 'Runner',
+            email: 'runner@example.com',
+            role: 'USER',
+            authProvider: 'PASSWORD',
+            google: { linked: false, email: null, needsReauth: false },
+            mustChangePassword: false,
+            createdAt: null,
         },
     })
     assert.equal(createdUser.email, 'runner@example.com')
@@ -286,6 +265,23 @@ test('POST /auth/register hashes the password and returns only public user field
     assert.equal(createdUser.authProvider, 'PASSWORD')
     assert.equal(await bcrypt.compare('password123', createdUser.passwordHash), true)
     assert.equal(Object.hasOwn(createdUser, 'password'), false)
+})
+
+test('POST /auth/register rejects a nickname outside 2-20 characters (same rule as PATCH /me)', async () => {
+    for (const nickname of ['A', ' A ', 'x'.repeat(21)]) {
+        const response = await fetch(`${baseUrl}/auth/register`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: 'runner@example.com', nickname, password: 'password123' }),
+        })
+
+        assert.equal(response.status, 400)
+        assert.deepEqual(await response.json(), {
+            success: false,
+            message: '暱稱需為 2～20 字', code: 'VALIDATION_ERROR',
+        })
+    }
+    assert.equal(createdUser, undefined)
 })
 
 // 沒有註冊的使用者 回傳401
@@ -302,8 +298,7 @@ test('POST /auth/login returns 401 for non-existent user', async () => {
     assert.equal(response.status, 401)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '帳號或密碼錯誤',
-        code: 'INVALID_CREDENTIALS',
+        message: '帳號或密碼錯誤', code: 'INVALID_CREDENTIALS',
     })
 })
 
@@ -317,8 +312,7 @@ test('POST /auth/login rejects any Gmail address before checking registered user
     assert.equal(response.status, 401)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '此為 Gmail 帳號，請使用 Google 登入',
-        code: 'GOOGLE_ACCOUNT',
+        message: '此為 Gmail 帳號，請使用 Google 登入', code: 'GOOGLE_ACCOUNT',
     })
     assert.equal(loginLookupCount, 0)
 })
@@ -344,8 +338,7 @@ test('POST /auth/login returns 401 for an incorrect password', async () => {
     assert.equal(response.status, 401)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '帳號或密碼錯誤',
-        code: 'INVALID_CREDENTIALS',
+        message: '帳號或密碼錯誤', code: 'INVALID_CREDENTIALS',
     })
 })
 
@@ -371,8 +364,7 @@ test('POST /auth/login rejects Google OAuth users with a recognizable error', as
     assert.equal(response.status, 401)
     assert.deepEqual(await response.json(), {
         success: false,
-        message: '此帳號使用 Google 登入，請使用 Google 登入',
-        code: 'GOOGLE_ACCOUNT',
+        message: '此帳號使用 Google 登入，請使用 Google 登入', code: 'GOOGLE_ACCOUNT',
     })
 })
 
@@ -390,6 +382,7 @@ test('POST /auth/login returns a JWT for a valid user', async () => {
             email: 'runner@example.com',
             nickname: 'Runner',
             role: 'USER',
+            authProvider: 'PASSWORD',
             tokenVersion: 1,
             hasOauth: false,
             mustChangePassword: true,
@@ -412,13 +405,16 @@ test('POST /auth/login returns a JWT for a valid user', async () => {
         assert.equal(body.data.message, 'Login successful')
         assert.equal(typeof body.data.token, 'string')
         assert.deepEqual(body.data.user, {
+            id: 42,
             nickname: 'Runner',
             email: 'runner@example.com',
             role: 'USER',
-            hasOauth: false,
+            authProvider: 'PASSWORD',
+            google: { linked: false, email: null, needsReauth: false },
             mustChangePassword: true,
             createdAt: '2026-11-26T08:00:00.000Z',
         })
+        assert.equal(Object.hasOwn(body.data.user, 'passwordHash'), false)
 
         const payload = jwt.verify(body.data.token, secret)
         assert.equal(payload.id, '42')
