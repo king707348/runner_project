@@ -226,7 +226,119 @@ module.exports = {
                 }
             }
         },
-
+        '/auth/google': {
+            post: {
+                summary: 'Log in or register with Google OAuth',
+                description: '以 Google OAuth authorization code 交換並驗證使用者資料。既有相同 Email 帳號不會自動綁定，需先登入後呼叫綁定 API。',
+                requestBody: {
+                    required: true,
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                required: ['code', 'redirectUri'],
+                                properties: {
+                                    code: { type: 'string', description: 'Google OAuth authorization code' },
+                                    redirectUri: { type: 'string', format: 'uri', description: '必須與 Google OAuth 授權時使用的 redirect URI 相同' }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    200: {
+                        description: 'Google login successful',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: true },
+                                        data: {
+                                            type: 'object',
+                                            required: ['token', 'user'],
+                                            properties: {
+                                                message: { type: 'string', example: 'Login successful' },
+                                                token: { type: 'string', example: '******' },
+                                                user: {
+                                                    type: 'object',
+                                                    required: ['nickname', 'email', 'role', 'hasOauth'],
+                                                    properties: {
+                                                        nickname: { type: 'string', example: 'Runner' },
+                                                        email: { type: 'string', format: 'email', example: 'runner@example.com' },
+                                                        role: { type: 'string', enum: ['USER', 'ADMIN'], example: 'USER' },
+                                                        hasOauth: { type: 'boolean', example: true }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    400: { description: 'Missing authorization code or redirect URI' },
+                    401: { description: 'Google authorization failed or Google email is not verified' },
+                    409: { description: 'Email is already registered and requires explicit account binding' },
+                    503: { description: 'Google OAuth credentials are not configured' }
+                }
+            }
+        },
+        '/auth/google/bind': {
+            post: {
+                summary: 'Bind Google to the authenticated user account',
+                description: '需攜帶有效 JWT。綁定過程不會變更既有密碼登入方式。',
+                security: [{ bearerAuth: [] }],
+                requestBody: {
+                    required: true,
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                required: ['code', 'redirectUri'],
+                                properties: {
+                                    code: { type: 'string', description: 'Google OAuth authorization code' },
+                                    redirectUri: { type: 'string', format: 'uri', description: '必須與 Google OAuth 授權時使用的 redirect URI 相同' }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    200: {
+                        description: 'Google account linked successfully',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: true },
+                                        data: {
+                                            type: 'object',
+                                            properties: {
+                                                user: {
+                                                    type: 'object',
+                                                    required: ['nickname', 'email', 'role', 'hasOauth'],
+                                                    properties: {
+                                                        nickname: { type: 'string', example: 'Runner' },
+                                                        email: { type: 'string', format: 'email', example: 'runner@example.com' },
+                                                        role: { type: 'string', enum: ['USER', 'ADMIN'], example: 'USER' },
+                                                        hasOauth: { type: 'boolean', example: true }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    400: { description: 'Missing authorization code or redirect URI' },
+                    401: { description: 'Missing or invalid JWT, or Google authorization failed' },
+                    409: { description: 'Google identity is already linked to another account' }
+                }
+            }
+        },
         // ===== 目前登入者（A07–A10）=====
         '/me': {
             get: {
@@ -291,7 +403,7 @@ module.exports = {
             }
         },
 
-        // ===== 後台賽事爬蟲 =====
+        // POST /admin/crawl-jobs：管理員手動觸發賽事爬蟲
         '/admin/crawl-jobs': {
             post: {
                 tags: ['Admin Crawl'],
