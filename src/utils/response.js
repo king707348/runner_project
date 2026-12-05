@@ -23,8 +23,9 @@ function success(res, data = null, statusCode = 200) {
  * @param {import('express').Response} res
  * @param {Array} data 當頁資料
  * @param {{page: number, pageSize: number, total: number}} pagination 分頁資訊
+ * @param {object} [extraMeta] 額外要合併進 meta 的欄位（例如後台列表的 statusCounts）
  */
-function paginated(res, data, { page, pageSize, total }) {
+function paginated(res, data, { page, pageSize, total }, extraMeta = {}) {
   return res.status(200).json({
     success: true,
     data: camelizeKeys(data),
@@ -33,6 +34,7 @@ function paginated(res, data, { page, pageSize, total }) {
       pageSize,
       total,
       totalPages: Math.ceil(total / pageSize),
+      ...extraMeta,
     },
   });
 }

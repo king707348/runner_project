@@ -10,6 +10,12 @@ async function runSeeds() {
   try {
     await AppDataSource.initialize();
 
+    // 防呆：尚有未套用的 migration 時資料表可能不存在，提早中止並提示正確指令
+    const hasPendingMigrations = await AppDataSource.showMigrations();
+    if (hasPendingMigrations) {
+      throw new Error('尚有未套用的 migration，請先執行 `npm run db:migrate` 再灌入種子資料');
+    }
+
     const seedsDir = __dirname;
     // 檔名以數字前綴排序（001_、002_…），確保執行順序固定
     const files = fs.readdirSync(seedsDir).filter((f) => f.endsWith('.sql')).sort();

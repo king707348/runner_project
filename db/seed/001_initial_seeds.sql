@@ -14,7 +14,7 @@ VALUES
 (
     'admin@pacer.com', 
     '系統管理員 (James)', 
-    '$2b$10$wE9mG.V0zW8N1wD7kLp8x.a8iO0G9J1L8e2C4F6h8J0k2M4N6P8R.', 
+    '$2b$10$dwq2cnPGlKsHUxzpCPG6C.RxX6OxmfsAbQyhKoJ3MHuL0LnohPhyW', 
     'ADMIN', 
     'PASSWORD', 
     FALSE, NULL, NULL, NULL, FALSE, FALSE, 1
@@ -23,7 +23,7 @@ VALUES
 (
     'runner1@pacer.com', 
     '阿明愛慢跑', 
-    '$2b$10$wE9mG.V0zW8N1wD7kLp8x.a8iO0G9J1L8e2C4F6h8J0k2M4N6P8R.', 
+    '$2b$10$dwq2cnPGlKsHUxzpCPG6C.RxX6OxmfsAbQyhKoJ3MHuL0LnohPhyW', 
     'USER', 
     'PASSWORD', 
     FALSE, NULL, NULL, NULL, FALSE, FALSE, 1
@@ -32,7 +32,7 @@ VALUES
 (
     'temp_pass_user@pacer.com', 
     '待改密碼跑者', 
-    '$2b$10$wE9mG.V0zW8N1wD7kLp8x.a8iO0G9J1L8e2C4F6h8J0k2M4N6P8R.', 
+    '$2b$10$dwq2cnPGlKsHUxzpCPG6C.RxX6OxmfsAbQyhKoJ3MHuL0LnohPhyW', 
     'USER', 
     'PASSWORD', 
     FALSE, NULL, NULL, NULL, TRUE, FALSE, 1
@@ -59,6 +59,7 @@ VALUES
 )
 ON CONFLICT (email) DO UPDATE SET 
     nickname = EXCLUDED.nickname,
+    password_hash = EXCLUDED.password_hash,
     has_oauth = EXCLUDED.has_oauth,
     role = EXCLUDED.role;
 

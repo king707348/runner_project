@@ -37,7 +37,7 @@ class EventRepository {
     const repo = this.getRepository(manager);
     return repo.findOne({
       where: { id },
-      relations: ['creator', 'updater'],
+      relations: { creator: true, updater: true },
     });
   }
 
@@ -125,6 +125,126 @@ class EventRepository {
     const repo = this.getRepository(manager);
     await repo.update(id, fields);
     return repo.findOneBy({ id });
+  }
+
+  /**
+   * 後台列表與狀態統計共用的篩選條件（不含 status）。
+   * 一律排除已取消（CANCELLED）的賽事；未提供的條件不會加入查詢。
+   * @param {import('typeorm').SelectQueryBuilder} qb
+   * @param {{keyword?: string, category?: string, county?: string, source?: string}} filters
+   */
+  applyAdminFilters(qb, { keyword, category, county, source } = {}) {
+    qb.where('event.status != :cancelled', { cancelled: 'CANCELLED' });
+    if (keyword) {
+      qb.andWhere('event.name ILIKE :keyword', { keyword: `%${keyword}%` });
+    }
+    if (category) {
+      qb.andWhere('event.category = :category', { category });
+    }
+    if (county) {
+      qb.andWhere('event.county = :county', { county });
+    }
+    if (source) {
+      qb.andWhere('event.source = :source', { source });
+    }
+    return qb;
+  }
+
+  /**
+   * 後台賽事列表（排除 CANCELLED），依更新時間由新到舊排序並分頁。
+   * @param {object} filters
+   * @param {string} [filters.status] 賽事狀態
+   * @param {string} [filters.keyword] 名稱關鍵字
+   * @param {string} [filters.category] 賽事類型
+   * @param {string} [filters.county] 縣市
+   * @param {string} [filters.source] 資料來源
+   * @param {number} filters.limit 每頁筆數
+   * @param {number} filters.offset 略過筆數
+   * @returns {Promise<[object[], number]>} [當頁資料, 總筆數]
+   */
+  async findAdminEvents({ status, limit, offset, ...filters } = {}, manager) {
+    const repo = this.getRepository(manager);
+    const qb = this.applyAdminFilters(repo.createQueryBuilder('event'), filters);
+    if (status) {
+      qb.andWhere('event.status = :status', { status });
+    }
+    // 同一交易寫入的賽事 updatedAt 相同，以 id 作次要排序確保分頁不重複、不遺漏
+    qb.orderBy('event.updatedAt', 'DESC')
+      .addOrderBy('event.id', 'DESC')
+      .take(limit)
+      .skip(offset);
+    return qb.getManyAndCount();
+  }
+
+  /**
+   * 依後台篩選條件統計各狀態筆數（排除 CANCELLED，不套用 status 篩選）。
+   * @param {{keyword?: string, category?: string, county?: string, source?: string}} [filters]
+   * @returns {Promise<{PENDING: number, PUBLISHED: number, REJECTED: number, CLOSED: number}>}
+   */
+  async countAdminEventsByStatus(filters = {}, manager) {
+    const repo = this.getRepository(manager);
+    const qb = repo.createQueryBuilder('event')
+      .select('event.status', 'status')
+      .addSelect('COUNT(*)', 'count');
+    this.applyAdminFilters(qb, filters);
+    const rows = await qb.groupBy('event.status').getRawMany();
+
+    const counts = { PENDING: 0, PUBLISHED: 0, REJECTED: 0, CLOSED: 0 };
+    for (const row of rows) {
+      // COUNT(*) 在 PostgreSQL 為 bigint，會以字串回傳
+      counts[row.status] = Number(row.count);
+    }
+    return counts;
+  }
+
+  /**
+   * 依條件計算賽事筆數。
+   * @param {object} where TypeORM where 條件（不可含 undefined / null 值）
+   * @returns {Promise<number>}
+   */
+  async countEventsBy(where, manager) {
+    const repo = this.getRepository(manager);
+    return repo.countBy(where);
+  }
+
+  /**
+   * 計算指定時間之後發布的已上架賽事筆數。
+   * @param {Date} since 起算時間（含）
+   * @returns {Promise<number>}
+   */
+  async countPublishedSince(since, manager) {
+    const repo = this.getRepository(manager);
+    return repo.createQueryBuilder('event')
+      .where('event.status = :status', { status: 'PUBLISHED' })
+      .andWhere('event.publishedAt >= :since', { since })
+      .getCount();
+  }
+
+  /**
+   * 取得最新送審的待審核賽事。
+   * @param {number} limit 最多回傳筆數
+   * @returns {Promise<object[]>}
+   */
+  async findLatestPendingEvents(limit, manager) {
+    const repo = this.getRepository(manager);
+    return repo.find({
+      where: { status: 'PENDING' },
+      order: { submittedAt: 'DESC' },
+      take: limit,
+    });
+  }
+
+  /**
+   * 條件式更新：只有賽事目前狀態仍為 fromStatus 時才更新，避免多位管理員同時操作互相覆蓋。
+   * @param {string|number} id 賽事 id
+   * @param {string} fromStatus 預期的目前狀態
+   * @param {object} fields 要更新的欄位
+   * @returns {Promise<boolean>} 是否有更新到資料
+   */
+  async updateEventStatusIf(id, fromStatus, fields, manager) {
+    const repo = this.getRepository(manager);
+    const result = await repo.update({ id, status: fromStatus }, fields);
+    return result.affected > 0;
   }
 
   /**

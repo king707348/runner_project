@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { S3Client, PutObjectCommand, HeadObjectCommand } = require('@aws-sdk/client-s3');
+const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const logger = require('../../utils/logger');
 
 const CONTENT_TYPE_TO_EXT = {
@@ -69,6 +70,8 @@ class S3StorageService {
       const { accessKeyId, secretAccessKey, region } = this.getConfig();
       this._cachedClient = new S3Client({
         region,
+        // SDK 預設 WHEN_SUPPORTED 會在預簽名網址夾帶空內容的 CRC32，前端上傳實際檔案時 S3 會回 BadDigest
+        requestChecksumCalculation: 'WHEN_REQUIRED',
         credentials: {
           accessKeyId,
           secretAccessKey,
@@ -158,6 +161,34 @@ class S3StorageService {
       logger.warn({ err, imageUrl }, '上傳圖片至 S3 失敗，降級保留原圖網址');
       return imageUrl;
     }
+  }
+
+  /**
+   * 產生讓前端直接 PUT 檔案到 S3 的預簽名上傳網址（後台封面上傳 A23 使用）。
+   * 簽章包含 ContentType 與 ContentLength，前端上傳時兩者必須與此處一致。
+   *
+   * @param {Object} params
+   * @param {string} params.key S3 物件 key
+   * @param {string} params.contentType 檔案 MIME 類型
+   * @param {number} params.contentLength 檔案大小（bytes）
+   * @param {number} [params.expiresIn=300] 網址有效秒數
+   * @returns {Promise<{uploadUrl: string, fileUrl: string}>} 上傳網址與上傳後的公開網址
+   */
+  async createPresignedUploadUrl({ key, contentType, contentLength, expiresIn = 300 }) {
+    if (!this.isConfigured()) {
+      // 交由全域錯誤處理回 500，前端只會看到通用錯誤訊息
+      throw new Error('AWS S3 尚未設定完整環境變數，無法產生上傳網址');
+    }
+
+    const { bucket } = this.getConfig();
+    const command = new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      ContentType: contentType,
+      ContentLength: contentLength,
+    });
+    const uploadUrl = await getSignedUrl(this.getClient(), command, { expiresIn });
+    return { uploadUrl, fileUrl: this.buildPublicUrl(key) };
   }
 }
 
