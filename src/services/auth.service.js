@@ -62,14 +62,7 @@ function createLoginResult(user) {
     return {
         message: 'Login successful',
         token,
-        user: {
-            nickname: user.nickname,
-            email: user.email,
-            role: user.role,
-            hasOauth: user.hasOauth,
-            mustChangePassword: user.mustChangePassword,
-            createdAt: user.createdAt,
-        },
+        user: toPublicUser(user),
     }
 }
 
@@ -267,14 +260,7 @@ async function bindGoogleAccount({ userId, code, redirectUri }) {
         throw error
     }
 
-    const token = signAccessToken(user)
-
-    return {
-        message: 'Login successful',
-        token,
-        // 與 /me 回傳相同的 User 格式
-        user: toPublicUser(user),
-    }
+    return toPublicUser(updatedUser)
 }
 
 module.exports = { register, login, hashPassword, comparePassword, signAccessToken, loginWithGoogle, bindGoogleAccount }

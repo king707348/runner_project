@@ -470,10 +470,20 @@ test('POST /auth/google creates a Google user and returns the required user fiel
 
         assert.equal(response.status, 200)
         assert.equal(body.success, true)
-        assert.equal(body.data.user.nickname, 'Google Runner')
-        assert.equal(body.data.user.email, 'runner@example.com')
-        assert.equal(body.data.user.role, 'USER')
-        assert.equal(body.data.user.hasOauth, true)
+        assert.deepEqual(body.data.user, {
+            id: 2,
+            nickname: 'Google Runner',
+            email: 'runner@example.com',
+            role: 'USER',
+            authProvider: 'GOOGLE',
+            google: {
+                linked: true,
+                email: 'runner@example.com',
+                needsReauth: false,
+            },
+            mustChangePassword: false,
+            createdAt: null,
+        })
         assert.equal(typeof body.data.token, 'string')
         assert.deepEqual(createdUser, {
             email: 'runner@example.com',
@@ -537,7 +547,10 @@ test('POST /auth/google/bind links Google to the authenticated account', async (
         email: 'runner@example.com',
         nickname: 'Runner',
         role: 'USER',
+        authProvider: 'PASSWORD',
         hasOauth: false,
+        tokenVersion: 1,
+        mustChangePassword: false,
     }
     const secret = 'test-google-jwt-secret'
     const token = jwt.sign({ id: '42', email: userById.email, role: userById.role }, secret)
@@ -563,10 +576,18 @@ test('POST /auth/google/bind links Google to the authenticated account', async (
 
         assert.equal(response.status, 200)
         assert.deepEqual(body.data.user, {
+            id: 42,
             nickname: 'Runner',
             email: 'runner@example.com',
             role: 'USER',
-            hasOauth: true,
+            authProvider: 'PASSWORD',
+            google: {
+                linked: true,
+                email: 'google-account@gmail.com',
+                needsReauth: false,
+            },
+            mustChangePassword: false,
+            createdAt: null,
         })
     })
 })
