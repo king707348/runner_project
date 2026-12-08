@@ -226,7 +226,134 @@ module.exports = {
                 }
             }
         },
-
+        '/auth/google': {
+            post: {
+                summary: 'Log in or register with Google OAuth',
+                description: '需要 Google OAuth scopes: openid email profile。以 authorization code 交換並驗證使用者資料；既有相同 Email 帳號不會自動綁定，需先登入後呼叫綁定 API。',
+                requestBody: {
+                    required: true,
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                required: ['code', 'redirectUri'],
+                                properties: {
+                                    code: { type: 'string', description: 'Google OAuth authorization code' },
+                                    redirectUri: { type: 'string', format: 'uri', description: '必須與 Google OAuth 授權時使用的 redirect URI 相同' }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    200: {
+                        description: 'Google login successful',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: true },
+                                        data: {
+                                            type: 'object',
+                                            required: ['token', 'user'],
+                                            properties: {
+                                                message: { type: 'string', example: 'Login successful' },
+                                                token: { type: 'string', example: '******' },
+                                                user: { $ref: '#/components/schemas/User' }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    400: errorResponse('Missing authorization code or redirect URI', {
+                        validationError: ['VALIDATION_ERROR', 'code、redirectUri 為必填']
+                    }),
+                    401: errorResponse('Google authorization failed or Google email is not verified', {
+                        authFailed: ['GOOGLE_AUTH_FAILED', 'Google 授權碼無效或已過期'],
+                        emailNotVerified: ['GOOGLE_EMAIL_NOT_VERIFIED', 'Google 帳號未提供已驗證的 Email'],
+                        invalidProfile: ['GOOGLE_PROFILE_INVALID', 'Google 帳號 Email 格式不正確']
+                    }),
+                    409: errorResponse('Email is already registered and requires explicit account binding', {
+                        bindRequired: ['GOOGLE_BIND_REQUIRED', '此 Email 已註冊，請先登入後綁定 Google 帳號']
+                    }),
+                    502: errorResponse('Google authorization service is unavailable or returned an invalid response', {
+                        unavailable: ['GOOGLE_AUTH_UNAVAILABLE', '無法連線至 Google，請稍後再試'],
+                        invalidResponse: ['GOOGLE_AUTH_INVALID_RESPONSE', 'Google 使用者資料回應無效']
+                    }),
+                    503: errorResponse('Google OAuth credentials are not configured', {
+                        notConfigured: ['GOOGLE_AUTH_NOT_CONFIGURED', 'Google 登入尚未設定']
+                    })
+                }
+            }
+        },
+        '/auth/google/bind': {
+            post: {
+                summary: 'Bind Google to the authenticated user account',
+                description: '需攜帶有效 JWT。Google OAuth 需授權 scopes: openid email profile。綁定成功僅回傳 { user }，不會簽發或回傳新的 JWT，且不會變更既有密碼登入方式。',
+                security: [{ bearerAuth: [] }],
+                requestBody: {
+                    required: true,
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                required: ['code', 'redirectUri'],
+                                properties: {
+                                    code: { type: 'string', description: 'Google OAuth authorization code' },
+                                    redirectUri: { type: 'string', format: 'uri', description: '必須與 Google OAuth 授權時使用的 redirect URI 相同' }
+                                }
+                            }
+                        }
+                    }
+                },
+                responses: {
+                    200: {
+                        description: 'Google account linked successfully',
+                        content: {
+                            'application/json': {
+                                schema: {
+                                    type: 'object',
+                                    properties: {
+                                        success: { type: 'boolean', example: true },
+                                        data: {
+                                            type: 'object',
+                                            properties: {
+                                                user: { $ref: '#/components/schemas/User' }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    400: errorResponse('Missing authorization code, redirect URI, or invalid Google authorization', {
+                        validationError: ['VALIDATION_ERROR', 'code、redirectUri 為必填'],
+                        authFailed: ['GOOGLE_AUTH_FAILED', 'Google 授權碼無效或已過期'],
+                        emailNotVerified: ['GOOGLE_EMAIL_NOT_VERIFIED', 'Google 帳號未提供已驗證的 Email'],
+                        invalidProfile: ['GOOGLE_PROFILE_INVALID', 'Google 帳號 Email 格式不正確']
+                    }),
+                    401: errorResponse('Missing, invalid, or revoked JWT', {
+                        unauthorized: ['UNAUTHORIZED', '未提供認證權杖，請先登入'],
+                        invalidToken: ['INVALID_TOKEN', '無效或已過期的認證權杖'],
+                        tokenRevoked: ['TOKEN_REVOKED', '認證權杖已失效，請重新登入']
+                    }),
+                    409: errorResponse('Google identity is already linked or this account has another OAuth provider', {
+                        googleAccountExists: ['GOOGLE_ACCOUNT_EXISTS', '此 Google 帳號已綁定其他使用者'],
+                        oauthAccountExists: ['OAUTH_ACCOUNT_EXISTS', '此帳號已綁定其他第三方登入帳號']
+                    }),
+                    502: errorResponse('Google authorization service is unavailable or returned an invalid response', {
+                        unavailable: ['GOOGLE_AUTH_UNAVAILABLE', '無法連線至 Google，請稍後再試'],
+                        invalidResponse: ['GOOGLE_AUTH_INVALID_RESPONSE', 'Google 使用者資料回應無效']
+                    }),
+                    503: errorResponse('Google OAuth credentials are not configured', {
+                        notConfigured: ['GOOGLE_AUTH_NOT_CONFIGURED', 'Google 登入尚未設定']
+                    })
+                }
+            }
+        },
         // ===== 目前登入者（A07–A10）=====
         '/me': {
             get: {
@@ -291,7 +418,6 @@ module.exports = {
             }
         },
 
-        // ===== 後台賽事爬蟲 =====
         // ===== 後台賽事管理（A16–A23）=====
         '/admin/overview': {
             get: {
@@ -519,6 +645,8 @@ module.exports = {
             }
         },
 
+        // ===== 後台賽事爬蟲 =====
+        // POST /admin/crawl-jobs：管理員手動觸發賽事爬蟲
         '/admin/crawl-jobs': {
             post: {
                 tags: ['Admin Crawl'],
@@ -706,6 +834,147 @@ module.exports = {
                     401: errorResponse('未登入（UNAUTHORIZED）'),
                     403: errorResponse('非管理員（FORBIDDEN）'),
                     404: errorResponse('找不到此會員（NOT_FOUND）')
+                }
+            }
+        },
+
+        // ===== 前台路線推薦 =====
+        '/routes/recommendations': {
+            get: {
+                tags: ['Routes'],
+                summary: '取得推薦跑步路線清單',
+                description: '依據縣市行政區（county）或 GPS 經緯度（lat 與 lng，搜尋半徑 30 公里內）推薦跑步路線，支援距離容差篩選與記憶體快取。',
+                parameters: [
+                    {
+                        name: 'county',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'string', example: '臺北市' },
+                        description: '縣市名稱（未提供 lat 與 lng 時必填；會自動將「台」正規化為「臺」並採完全比對）'
+                    },
+                    {
+                        name: 'district',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'string', example: '文山區' },
+                        description: '行政區名稱（同行政區路線將優先排序）'
+                    },
+                    {
+                        name: 'lat',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: -90, maximum: 90, example: 25.0478 },
+                        description: '使用者目前位置緯度（須與 lng 成對提供，僅篩選起點 30 公里內之路線）'
+                    },
+                    {
+                        name: 'lng',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: -180, maximum: 180, example: 121.517 },
+                        description: '使用者目前位置經度（須與 lat 成對提供，僅篩選起點 30 公里內之路線）'
+                    },
+                    {
+                        name: 'targetDistance',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: 0, exclusiveMinimum: true, example: 5.0 },
+                        description: '目標跑步距離（公里，須為大於 0 之十進位數字；未提供時不依距離篩選）'
+                    },
+                    {
+                        name: 'toleranceKm',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'number', minimum: 0, default: 2.0, example: 2.0 },
+                        description: '距離容差範圍（公里，須為大於等於 0 之十進位數字；搭配 targetDistance 使用，範圍內無符合路線時回傳空陣列）'
+                    },
+                    {
+                        name: 'limit',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'integer', minimum: 1, maximum: 20, default: 4, example: 4 },
+                        description: '最多回傳筆數（1～20 之正整數，超過 20 回傳 400）'
+                    }
+                ],
+                responses: {
+                    200: okResponse('成功取得推薦路線清單', {
+                        type: 'object',
+                        properties: {
+                            origin: {
+                                type: 'object',
+                                description: '查詢起點條件。未提供的欄位固定回傳 null。',
+                                properties: {
+                                    county: { type: 'string', nullable: true, example: '臺北市', description: '正規化後的縣市名稱（未提供時為 null）' },
+                                    district: { type: 'string', nullable: true, example: '文山區', description: '正規化後的行政區名稱（未提供時為 null）' },
+                                    lat: { type: 'number', nullable: true, example: null, description: '查詢緯度（未提供經緯度查詢時為 null）' },
+                                    lng: { type: 'number', nullable: true, example: null, description: '查詢經度（未提供經緯度查詢時為 null）' }
+                                }
+                            },
+                            cached: { type: 'boolean', example: false },
+                            routes: {
+                                type: 'array',
+                                items: {
+                                    type: 'object',
+                                    properties: {
+                                        id: { type: 'string', example: 'biji_B0500874_B580_423B_B6AF_FAB1A82F3213' },
+                                        name: { type: 'string', example: '【選手路線】公館景美河濱' },
+                                        distanceKm: { type: 'number', example: 5.01 },
+                                        county: { type: 'string', example: '臺北市' },
+                                        district: { type: 'string', example: '文山區' },
+                                        surface: { type: 'array', items: { type: 'string' } },
+                                        start: {
+                                            type: 'object',
+                                            properties: {
+                                                name: { type: 'string', example: '【選手路線】公館景美河濱 起點' },
+                                                note: { type: 'string', example: '' },
+                                                lat: { type: 'number', nullable: true, example: 25.004459274932742 },
+                                                lng: { type: 'number', nullable: true, example: 121.53491537086666 }
+                                            }
+                                        },
+                                        end: {
+                                            type: 'object',
+                                            properties: {
+                                                name: { type: 'string', example: '【選手路線】公館景美河濱 終點' },
+                                                note: { type: 'string', example: '' },
+                                                lat: { type: 'number', nullable: true, example: 25.010363906621933 },
+                                                lng: { type: 'number', nullable: true, example: 121.53002738021314 }
+                                            }
+                                        },
+                                        loop: { type: 'boolean', example: false },
+                                        path: {
+                                            type: 'array',
+                                            description: '路線軌跡座標陣列，每個節點為 [lat, lng]',
+                                            items: {
+                                                type: 'array',
+                                                minItems: 2,
+                                                maxItems: 2,
+                                                items: { type: 'number' }
+                                            },
+                                            example: [[25.004459, 121.534915], [25.010364, 121.530027]]
+                                        },
+                                        description: { type: 'string' },
+                                        coverUrl: {
+                                            type: 'string',
+                                            example: '/images/cover-meadow.jpg',
+                                            description: '前端靜態封面圖相對路徑'
+                                        },
+                                        source: {
+                                            type: 'object',
+                                            properties: {
+                                                name: { type: 'string', example: '運動筆記跑步路線專區' },
+                                                url: { type: 'string', example: 'https://running.biji.co/index.php?q=route' }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }),
+                    400: errorResponse('查詢參數驗證失敗', {
+                        validationError: ['VALIDATION_ERROR', '請提供縣市（county）或提供經緯度座標（lat 與 lng）']
+                    }),
+                    429: errorResponse('查詢過於頻繁（每分鐘最多 60 次）', {
+                        rateLimited: ['RATE_LIMITED', '查詢過於頻繁，每分鐘最多 60 次']
+                    })
                 }
             }
         }

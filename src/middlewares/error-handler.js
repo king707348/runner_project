@@ -29,7 +29,7 @@ function errorHandler(err, req, res, next) {
   if (!isClientError) {
     // 優先用 req.log，log 會帶有 request id
     (req.log || logger).error({ err }, '未預期的伺服器錯誤');
-    // 5xx 不把內部訊息與錯誤代號暴露給前端
+    if (isAppError) return fail(res, err.message, statusCode, err.code);
     return fail(res, '伺服器發生錯誤，請稍後再試', 500, 'INTERNAL_ERROR');
   }
 
