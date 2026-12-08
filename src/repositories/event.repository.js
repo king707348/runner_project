@@ -128,6 +128,62 @@ class EventRepository {
   }
 
   /**
+   * 查詢後台總覽所需的賽事統計數字（待審核總數、待審核排程爬取數、已上架總數、本月新增上架數）。
+   * @param {{monthStart: Date, nextMonthStart: Date}} range 本月起始（含）與下月起始（不含）時間
+   * @param {import('typeorm').EntityManager} [manager]
+   * @returns {Promise<{pendingTotal: number, pendingFromScheduled: number, publishedTotal: number, publishedAddedThisMonth: number}>}
+   */
+  async getAdminOverviewStats({ monthStart, nextMonthStart }, manager) {
+    const repo = this.getRepository(manager);
+    const raw = await repo
+      .createQueryBuilder('event')
+      .select("COUNT(*) FILTER (WHERE event.status = 'PENDING')", 'pendingTotal')
+      .addSelect(
+        "COUNT(*) FILTER (WHERE event.status = 'PENDING' AND event.source = 'SCHEDULED_CRAWL')",
+        'pendingFromScheduled',
+      )
+      .addSelect("COUNT(*) FILTER (WHERE event.status = 'PUBLISHED')", 'publishedTotal')
+      .addSelect(
+        "COUNT(*) FILTER (WHERE event.status = 'PUBLISHED' AND event.published_at >= :monthStart AND event.published_at < :nextMonthStart)",
+        'publishedAddedThisMonth',
+      )
+      .setParameters({ monthStart, nextMonthStart })
+      .getRawOne();
+
+    return {
+      pendingTotal: Number(raw?.pendingTotal ?? 0),
+      pendingFromScheduled: Number(raw?.pendingFromScheduled ?? 0),
+      publishedTotal: Number(raw?.publishedTotal ?? 0),
+      publishedAddedThisMonth: Number(raw?.publishedAddedThisMonth ?? 0),
+    };
+  }
+
+  /**
+   * 查詢後台總覽的待審核賽事列表，依更新時間與 id 由新到舊排序。
+   * @param {number} [limit=10] 最多回傳筆數
+   * @param {import('typeorm').EntityManager} [manager]
+   */
+  async findPendingEventsForOverview(limit = 10, manager) {
+    const repo = this.getRepository(manager);
+    return repo
+      .createQueryBuilder('event')
+      .select([
+        'event.id',
+        'event.name',
+        'event.eventDate',
+        'event.county',
+        'event.source',
+        'event.submittedAt',
+        'event.updatedAt',
+      ])
+      .where('event.status = :status', { status: 'PENDING' })
+      .orderBy('event.updated_at', 'DESC')
+      .addOrderBy('event.id', 'DESC')
+      .take(limit)
+      .getMany();
+  }
+
+  /**
    * 刪除賽事，回傳被刪除的資料；若原本就不存在則回傳 null。
    */
   async deleteEvent(id, manager) {

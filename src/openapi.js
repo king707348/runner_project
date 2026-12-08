@@ -418,6 +418,85 @@ module.exports = {
             }
         },
 
+        // GET /admin/overview：管理後台總覽
+        '/admin/overview': {
+            get: {
+                tags: ['Admin Overview'],
+                summary: '取得管理後台總覽統計、待審核賽事與近期爬蟲紀錄（僅管理者）',
+                security: [{ bearerAuth: [] }],
+                responses: {
+                    200: okResponse('成功取得後台總覽資料', {
+                        type: 'object',
+                        properties: {
+                            pendingEvents: {
+                                type: 'object',
+                                properties: {
+                                    total: { type: 'integer', example: 5 },
+                                    fromScheduled: { type: 'integer', example: 3 }
+                                }
+                            },
+                            publishedEvents: {
+                                type: 'object',
+                                properties: {
+                                    total: { type: 'integer', example: 42 },
+                                    addedThisMonth: { type: 'integer', example: 6 }
+                                }
+                            },
+                            members: {
+                                type: 'object',
+                                properties: {
+                                    total: { type: 'integer', example: 120 },
+                                    admins: { type: 'integer', example: 2 }
+                                }
+                            },
+                            pendingList: {
+                                type: 'array',
+                                maxItems: 10,
+                                description: '最新待審核賽事清單（最多 10 筆，依 updatedAt DESC、id DESC 排序）',
+                                items: {
+                                    type: 'object',
+                                    properties: {
+                                        id: { type: 'integer', example: 101 },
+                                        name: { type: 'string', example: '2026 臺北馬拉松' },
+                                        eventDate: { type: 'string', format: 'date', example: '2026-12-20' },
+                                        county: { type: 'string', example: '臺北市' },
+                                        source: { type: 'string', enum: ['MANUAL', 'MANUAL_CRAWL', 'SCHEDULED_CRAWL'], example: 'SCHEDULED_CRAWL' },
+                                        submittedAt: { type: 'string', format: 'date-time', example: '2026-04-10T08:30:00.000Z' }
+                                    }
+                                }
+                            },
+                            crawlLogs: {
+                                type: 'array',
+                                maxItems: 10,
+                                description: '近期已結束爬蟲紀錄（排除 RUNNING，最多 10 筆，依 startedAt DESC、id DESC 排序）',
+                                items: {
+                                    type: 'object',
+                                    properties: {
+                                        id: { type: 'integer', example: 12 },
+                                        startedAt: { type: 'string', format: 'date-time', example: '2026-04-10T02:00:00.000Z' },
+                                        trigger: { type: 'string', enum: ['MANUAL', 'SCHEDULED'], example: 'SCHEDULED' },
+                                        operator: { type: 'string', nullable: true, example: null },
+                                        status: { type: 'string', enum: ['SUCCESS', 'NO_NEW', 'FAILED'], example: 'SUCCESS' },
+                                        fetchedCount: { type: 'integer', example: 15 },
+                                        submittedCount: { type: 'integer', example: 3 },
+                                        failureReason: { type: 'string', nullable: true, example: null }
+                                    }
+                                }
+                            }
+                        }
+                    }),
+                    401: errorResponse('未提供或無效的 JWT 認證權杖', {
+                        unauthorized: ['UNAUTHORIZED', '未提供認證權杖，請先登入'],
+                        invalidToken: ['INVALID_TOKEN', '無效或已過期的認證權杖'],
+                        tokenRevoked: ['TOKEN_REVOKED', '認證權杖已失效，請重新登入']
+                    }),
+                    403: errorResponse('無權限（非 ADMIN 角色）', {
+                        forbidden: ['FORBIDDEN', '權限不足，只有 admin 才可以執行此操作']
+                    })
+                }
+            }
+        },
+
         // POST /admin/crawl-jobs：管理員手動觸發賽事爬蟲
         '/admin/crawl-jobs': {
             post: {

@@ -106,6 +106,25 @@ class UserRepository {
   }
 
   /**
+   * 查詢會員總數與管理員人數。
+   * @param {import('typeorm').EntityManager} [manager]
+   * @returns {Promise<{total: number, admins: number}>}
+   */
+  async getMemberStats(manager) {
+    const repo = this.getRepository(manager);
+    const raw = await repo
+      .createQueryBuilder('user')
+      .select('COUNT(*)', 'total')
+      .addSelect("COUNT(*) FILTER (WHERE user.role = 'ADMIN')", 'admins')
+      .getRawOne();
+
+    return {
+      total: Number(raw?.total ?? 0),
+      admins: Number(raw?.admins ?? 0),
+    };
+  }
+
+  /**
    * 刪除使用者，回傳被刪除的資料；若原本就不存在則回傳 null。
    */
   async deleteUser(id, manager) {

@@ -61,6 +61,24 @@ class CrawlJobRepository {
   }
 
   /**
+   * 查詢最近已結束（非 RUNNING）的爬蟲任務，僅載入操作者必要欄位（id、nickname），依開始時間與 id 由新到舊排序。
+   * @param {number} [limit=10] 最多回傳筆數
+   * @param {import('typeorm').EntityManager} [manager]
+   */
+  async findRecentCompletedCrawlJobs(limit = 10, manager) {
+    const repo = this.getRepository(manager);
+    return repo
+      .createQueryBuilder('job')
+      .leftJoin('job.operator', 'operator')
+      .addSelect(['operator.id', 'operator.nickname'])
+      .where('job.status != :runningStatus', { runningStatus: 'RUNNING' })
+      .orderBy('job.started_at', 'DESC')
+      .addOrderBy('job.id', 'DESC')
+      .limit(limit)
+      .getMany();
+  }
+
+  /**
    * 更新爬蟲任務並回傳更新後的資料。
    */
   async updateCrawlJob(id, fields, manager) {
