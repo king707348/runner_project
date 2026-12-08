@@ -50,4 +50,33 @@ async function login(req, res) {
     return success(res, result)
 }
 
-module.exports = { register, login }
+async function googleLogin(req, res) {
+    const { code, redirectUri } = req.body || {}
+    if (!isNonEmptyString(code) || !isNonEmptyString(redirectUri)) {
+        throw new AppError('code、redirectUri 為必填', 400, 'VALIDATION_ERROR')
+    }
+
+    const result = await authService.loginWithGoogle({
+        code: code.trim(),
+        redirectUri: redirectUri.trim(),
+    })
+
+    return success(res, result)
+}
+
+async function bindGoogle(req, res) {
+    const { code, redirectUri } = req.body || {}
+    if (!isNonEmptyString(code) || !isNonEmptyString(redirectUri)) {
+        throw new AppError('code、redirectUri 為必填', 400, 'VALIDATION_ERROR')
+    }
+
+    const user = await authService.bindGoogleAccount({
+        userId: req.user.id,
+        code: code.trim(),
+        redirectUri: redirectUri.trim(),
+    })
+
+    return success(res, { user })
+}
+
+module.exports = { register, login, googleLogin, bindGoogle }

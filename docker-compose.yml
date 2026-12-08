@@ -14,6 +14,8 @@ services:
       PORT: 3000
       JWT_SECRET: ${JWT_SECRET:?請設定 JWT_SECRET}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # 時區（台灣）：log 檔名的小時以此為準，否則會是 UTC
       TZ: Asia/Taipei
