@@ -50,23 +50,14 @@ function isGoogleEmail(email) {
 }
 
 function createLoginResult(user) {
-    const token = jwt.sign({
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        tokenVersion: user.tokenVersion,
-    }, process.env.JWT_SECRET, {
-        expiresIn: process.env.JWT_EXPIRES_IN || '7d',
-    })
-
     return {
         message: 'Login successful',
-        token,
+        token: signAccessToken(user),
         user: toPublicUser(user),
     }
 }
 
-async function exchangeGoogleCode(code, redirectUri) {
+async function exchangeGoogleCode(code, redirectUri, { authFailureStatus = 401 } = {}) {
     const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret } = process.env
     if (!clientId || !clientSecret) {
         throw new AppError('Google 登入尚未設定', 503, 'GOOGLE_AUTH_NOT_CONFIGURED')
@@ -86,6 +77,7 @@ async function exchangeGoogleCode(code, redirectUri) {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: tokenBody,
+            signal: AbortSignal.timeout(5000),
         })
     } catch {
         throw new AppError('無法連線至 Google，請稍後再試', 502, 'GOOGLE_AUTH_UNAVAILABLE')
@@ -97,14 +89,18 @@ async function exchangeGoogleCode(code, redirectUri) {
     } catch {
         throw new AppError('Google 授權回應無效', 502, 'GOOGLE_AUTH_INVALID_RESPONSE')
     }
-    if (!tokenResponse.ok || !tokenData.access_token) {
-        throw new AppError('Google 授權碼無效或已過期', 401, 'GOOGLE_AUTH_FAILED')
+    if (!tokenResponse.ok || !tokenData || typeof tokenData !== 'object' || !tokenData.access_token) {
+        logger.warn({
+            googleError: typeof tokenData?.error === 'string' ? tokenData.error : 'unknown',
+        }, 'Google token 交換失敗')
+        throw new AppError('Google 授權碼無效或已過期', authFailureStatus, 'GOOGLE_AUTH_FAILED')
     }
 
     let profileResponse
     try {
         profileResponse = await fetch(GOOGLE_USERINFO_URL, {
             headers: { Authorization: `Bearer ${tokenData.access_token}` },
+            signal: AbortSignal.timeout(5000),
         })
     } catch {
         throw new AppError('無法連線至 Google，請稍後再試', 502, 'GOOGLE_AUTH_UNAVAILABLE')
@@ -116,25 +112,29 @@ async function exchangeGoogleCode(code, redirectUri) {
     } catch {
         throw new AppError('Google 使用者資料回應無效', 502, 'GOOGLE_AUTH_INVALID_RESPONSE')
     }
-    if (!profileResponse.ok
+    if (!profileResponse.ok) {
+        throw new AppError('Google 使用者資料回應無效', 502, 'GOOGLE_AUTH_INVALID_RESPONSE')
+    }
+    if (!profile || typeof profile !== 'object'
         || typeof profile.sub !== 'string'
         || typeof profile.email !== 'string'
         || profile.email_verified !== true) {
-        throw new AppError('Google 帳號未提供已驗證的 Email', 401, 'GOOGLE_EMAIL_NOT_VERIFIED')
+        throw new AppError('Google 帳號未提供已驗證的 Email', authFailureStatus, 'GOOGLE_EMAIL_NOT_VERIFIED')
     }
 
     const email = profile.email.trim().toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        throw new AppError('Google 帳號 Email 格式不正確', 401, 'GOOGLE_PROFILE_INVALID')
+        throw new AppError('Google 帳號 Email 格式不正確', authFailureStatus, 'GOOGLE_PROFILE_INVALID')
     }
 
     const fallbackNickname = email.split('@')[0]
+    const profileNickname = typeof profile.name === 'string' && profile.name.trim()
+        ? profile.name.trim()
+        : fallbackNickname
     return {
         id: profile.sub,
         email,
-        nickname: (typeof profile.name === 'string' && profile.name.trim()
-            ? profile.name.trim()
-            : fallbackNickname).slice(0, 50),
+        nickname: (profileNickname.length < 2 ? 'Google User' : profileNickname).slice(0, 20),
     }
 }
 
@@ -229,7 +229,7 @@ async function loginWithGoogle({ code, redirectUri }) {
 }
 
 async function bindGoogleAccount({ userId, code, redirectUri }) {
-    const googleProfile = await exchangeGoogleCode(code, redirectUri)
+    const googleProfile = await exchangeGoogleCode(code, redirectUri, { authFailureStatus: 400 })
     const [user, existingOAuthUser] = await Promise.all([
         userRepository.findUserById(userId),
         userRepository.findUserByOAuth('GOOGLE', googleProfile.id),

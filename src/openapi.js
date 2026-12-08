@@ -229,7 +229,7 @@ module.exports = {
         '/auth/google': {
             post: {
                 summary: 'Log in or register with Google OAuth',
-                description: '以 Google OAuth authorization code 交換並驗證使用者資料。既有相同 Email 帳號不會自動綁定，需先登入後呼叫綁定 API。',
+                description: '需要 Google OAuth scopes: openid email profile。以 authorization code 交換並驗證使用者資料；既有相同 Email 帳號不會自動綁定，需先登入後呼叫綁定 API。',
                 requestBody: {
                     required: true,
                     content: {
@@ -260,16 +260,7 @@ module.exports = {
                                             properties: {
                                                 message: { type: 'string', example: 'Login successful' },
                                                 token: { type: 'string', example: '******' },
-                                                user: {
-                                                    type: 'object',
-                                                    required: ['nickname', 'email', 'role', 'hasOauth'],
-                                                    properties: {
-                                                        nickname: { type: 'string', example: 'Runner' },
-                                                        email: { type: 'string', format: 'email', example: 'runner@example.com' },
-                                                        role: { type: 'string', enum: ['USER', 'ADMIN'], example: 'USER' },
-                                                        hasOauth: { type: 'boolean', example: true }
-                                                    }
-                                                }
+                                                user: { $ref: '#/components/schemas/User' }
                                             }
                                         }
                                     }
@@ -277,17 +268,31 @@ module.exports = {
                             }
                         }
                     },
-                    400: { description: 'Missing authorization code or redirect URI' },
-                    401: { description: 'Google authorization failed or Google email is not verified' },
-                    409: { description: 'Email is already registered and requires explicit account binding' },
-                    503: { description: 'Google OAuth credentials are not configured' }
+                    400: errorResponse('Missing authorization code or redirect URI', {
+                        validationError: ['VALIDATION_ERROR', 'code、redirectUri 為必填']
+                    }),
+                    401: errorResponse('Google authorization failed or Google email is not verified', {
+                        authFailed: ['GOOGLE_AUTH_FAILED', 'Google 授權碼無效或已過期'],
+                        emailNotVerified: ['GOOGLE_EMAIL_NOT_VERIFIED', 'Google 帳號未提供已驗證的 Email'],
+                        invalidProfile: ['GOOGLE_PROFILE_INVALID', 'Google 帳號 Email 格式不正確']
+                    }),
+                    409: errorResponse('Email is already registered and requires explicit account binding', {
+                        bindRequired: ['GOOGLE_BIND_REQUIRED', '此 Email 已註冊，請先登入後綁定 Google 帳號']
+                    }),
+                    502: errorResponse('Google authorization service is unavailable or returned an invalid response', {
+                        unavailable: ['GOOGLE_AUTH_UNAVAILABLE', '無法連線至 Google，請稍後再試'],
+                        invalidResponse: ['GOOGLE_AUTH_INVALID_RESPONSE', 'Google 使用者資料回應無效']
+                    }),
+                    503: errorResponse('Google OAuth credentials are not configured', {
+                        notConfigured: ['GOOGLE_AUTH_NOT_CONFIGURED', 'Google 登入尚未設定']
+                    })
                 }
             }
         },
         '/auth/google/bind': {
             post: {
                 summary: 'Bind Google to the authenticated user account',
-                description: '需攜帶有效 JWT。綁定過程不會變更既有密碼登入方式。',
+                description: '需攜帶有效 JWT。Google OAuth 需授權 scopes: openid email profile。綁定成功僅回傳 { user }，不會簽發或回傳新的 JWT，且不會變更既有密碼登入方式。',
                 security: [{ bearerAuth: [] }],
                 requestBody: {
                     required: true,
@@ -316,16 +321,7 @@ module.exports = {
                                         data: {
                                             type: 'object',
                                             properties: {
-                                                user: {
-                                                    type: 'object',
-                                                    required: ['nickname', 'email', 'role', 'hasOauth'],
-                                                    properties: {
-                                                        nickname: { type: 'string', example: 'Runner' },
-                                                        email: { type: 'string', format: 'email', example: 'runner@example.com' },
-                                                        role: { type: 'string', enum: ['USER', 'ADMIN'], example: 'USER' },
-                                                        hasOauth: { type: 'boolean', example: true }
-                                                    }
-                                                }
+                                                user: { $ref: '#/components/schemas/User' }
                                             }
                                         }
                                     }
@@ -333,9 +329,28 @@ module.exports = {
                             }
                         }
                     },
-                    400: { description: 'Missing authorization code or redirect URI' },
-                    401: { description: 'Missing or invalid JWT, or Google authorization failed' },
-                    409: { description: 'Google identity is already linked to another account' }
+                    400: errorResponse('Missing authorization code, redirect URI, or invalid Google authorization', {
+                        validationError: ['VALIDATION_ERROR', 'code、redirectUri 為必填'],
+                        authFailed: ['GOOGLE_AUTH_FAILED', 'Google 授權碼無效或已過期'],
+                        emailNotVerified: ['GOOGLE_EMAIL_NOT_VERIFIED', 'Google 帳號未提供已驗證的 Email'],
+                        invalidProfile: ['GOOGLE_PROFILE_INVALID', 'Google 帳號 Email 格式不正確']
+                    }),
+                    401: errorResponse('Missing, invalid, or revoked JWT', {
+                        unauthorized: ['UNAUTHORIZED', '未提供認證權杖，請先登入'],
+                        invalidToken: ['INVALID_TOKEN', '無效或已過期的認證權杖'],
+                        tokenRevoked: ['TOKEN_REVOKED', '認證權杖已失效，請重新登入']
+                    }),
+                    409: errorResponse('Google identity is already linked or this account has another OAuth provider', {
+                        googleAccountExists: ['GOOGLE_ACCOUNT_EXISTS', '此 Google 帳號已綁定其他使用者'],
+                        oauthAccountExists: ['OAUTH_ACCOUNT_EXISTS', '此帳號已綁定其他第三方登入帳號']
+                    }),
+                    502: errorResponse('Google authorization service is unavailable or returned an invalid response', {
+                        unavailable: ['GOOGLE_AUTH_UNAVAILABLE', '無法連線至 Google，請稍後再試'],
+                        invalidResponse: ['GOOGLE_AUTH_INVALID_RESPONSE', 'Google 使用者資料回應無效']
+                    }),
+                    503: errorResponse('Google OAuth credentials are not configured', {
+                        notConfigured: ['GOOGLE_AUTH_NOT_CONFIGURED', 'Google 登入尚未設定']
+                    })
                 }
             }
         },
