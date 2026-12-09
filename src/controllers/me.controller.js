@@ -4,7 +4,7 @@
 const { success } = require('../utils/response');
 const { toPublicUser } = require('../mappers/user.mapper');
 const userService = require('../services/user.service');
-const { refreshTokenCookie } = require('../auth/session');
+const { signAccessToken } = require('../services/auth.service');
 
 /** GET /me：取得目前登入者資料 */
 function getMe(req, res) {
@@ -17,10 +17,10 @@ async function updateMe(req, res) {
   return success(res, result);
 }
 
-/** PUT /me/password：修改密碼，成功後換發新 token（舊 token 全部失效） */
+/** PUT /me/password：修改密碼，成功後換發新 token（舊 token 全部失效）；與登入相同只在 body 回傳 token */
 async function changeMyPassword(req, res) {
   const updated = await userService.changePassword(req.user, req.body ?? {});
-  const token = refreshTokenCookie(res, updated);
+  const token = signAccessToken(updated);
   return success(res, { mustChangePassword: false, token });
 }
 

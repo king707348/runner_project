@@ -109,6 +109,16 @@ async function changePassword(currentUser, { currentPassword, newPassword } = {}
 }
 
 /**
+ * 登出：遞增 tokenVersion，讓目前（以及其他裝置上）已發出的 token 立即失效，
+ * 之後再帶舊 token 會由 authenticate 回 401 TOKEN_REVOKED。
+ * @param {object} currentUser 目前登入者（req.user）
+ * @returns {Promise<void>}
+ */
+async function logout(currentUser) {
+  await userRepository.updateUser(currentUser.id, { tokenVersion: INCREMENT_TOKEN_VERSION });
+}
+
+/**
  * 刪除自己的帳號。管理員不可刪除自己，避免系統失去管理員。
  * 該會員建立 / 更新過的賽事與爬蟲紀錄會保留（外鍵 ON DELETE SET NULL）。
  * @param {object} currentUser 目前登入者（req.user）
@@ -128,7 +138,11 @@ async function deleteOwnAccount(currentUser) {
  * @returns {Promise<{ userId: number, nickname: string, tempPassword: string }>}
  */
 async function issueTempPassword(targetUserId) {
-  const user = isPositiveInteger(targetUserId) ? await userRepository.findUserWithPasswordById(targetUserId) : null;
+  // id 格式錯誤回 400，與變更角色一致
+  if (!isPositiveInteger(targetUserId)) {
+    throw new AppError('會員編號格式錯誤', 400, 'VALIDATION_ERROR');
+  }
+  const user = await userRepository.findUserWithPasswordById(targetUserId);
   if (!user) {
     throw new AppError('找不到此會員', 404, 'NOT_FOUND');
   }
@@ -187,7 +201,11 @@ async function listUsers(currentUser, query = {}) {
  * @returns {Promise<{ id: number, role: 'USER'|'ADMIN' }>}
  */
 async function changeUserRole(currentUser, targetUserId, role) {
-  const user = isPositiveInteger(targetUserId) ? await userRepository.findUserById(targetUserId) : null;
+  // id 格式錯誤回 400，與後台賽事 API（/admin/events/:id）一致
+  if (!isPositiveInteger(targetUserId)) {
+    throw new AppError('會員編號格式錯誤', 400, 'VALIDATION_ERROR');
+  }
+  const user = await userRepository.findUserById(targetUserId);
   if (!user) {
     throw new AppError('找不到此會員', 404, 'NOT_FOUND');
   }
@@ -228,6 +246,7 @@ async function changeUserRole(currentUser, targetUserId, role) {
 module.exports = {
   updateNickname,
   changePassword,
+  logout,
   deleteOwnAccount,
   issueTempPassword,
   generateTempPassword,

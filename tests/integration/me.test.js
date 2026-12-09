@@ -140,13 +140,15 @@ test('PATCH /me 暱稱不合法回 400，合法回 200 與完整 User', async ()
     assert.equal(db.get('1').nickname, '新暱稱')
 })
 
-test('PUT /me/password 成功後回傳新 token、寫入 pacer_token cookie，舊 token 回 401 TOKEN_REVOKED', async () => {
+test('PUT /me/password 成功後只在 body 回傳新 token（不帶 Set-Cookie），舊 token 回 401 TOKEN_REVOKED', async () => {
     const oldToken = tokenOf('1')
     const res = await call('PUT', '/me/password', oldToken, { currentPassword: 'Passw0rd1', newPassword: 'Passw0rd2' })
     const body = await res.json()
 
     assert.equal(res.status, 200)
-    assert.match(res.headers.get('set-cookie'), /^pacer_token=/)
+    // 全專案的 token 一律以 body 回傳、前端放 Authorization 標頭，不另發 cookie
+    assert.equal(res.headers.get('set-cookie'), null)
+    assert.equal(typeof body.data.token, 'string')
     assert.equal(body.data.mustChangePassword, false)
     assert.equal(db.get('1').tokenVersion, 2)
 
@@ -156,6 +158,24 @@ test('PUT /me/password 成功後回傳新 token、寫入 pacer_token cookie，�
 
     const withNew = await call('GET', '/me', body.data.token)
     assert.equal(withNew.status, 200)
+})
+
+test('POST /auth/logout 回 200 data null，之後舊 token 回 401 TOKEN_REVOKED', async () => {
+    const token = tokenOf('1')
+    const res = await call('POST', '/auth/logout', token)
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { success: true, data: null })
+    assert.equal(res.headers.get('set-cookie'), null)
+    assert.equal(db.get('1').tokenVersion, 2)
+
+    const withOld = await call('GET', '/me', token)
+    assert.equal(withOld.status, 401)
+    assert.equal((await withOld.json()).code, 'TOKEN_REVOKED')
+})
+
+test('POST /auth/logout 未登入回 401', async () => {
+    const res = await fetch(`${baseUrl}/auth/logout`, { method: 'POST' })
+    assert.equal(res.status, 401)
 })
 
 test('DELETE /me 一般會員回 200，管理員回 403', async () => {
