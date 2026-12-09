@@ -3,6 +3,7 @@ const { success } = require('../utils/response')
 const { isNonEmptyString, isValidPassword, isValidNickname, NICKNAME_MIN_LENGTH, NICKNAME_MAX_LENGTH } = require('../utils/validators')
 const { toPublicUser } = require('../mappers/user.mapper')
 const authService = require('../services/auth.service')
+const userService = require('../services/user.service')
 
 async function register(req, res) {
     const { email, nickname, password } = req.body || {}
@@ -79,4 +80,10 @@ async function bindGoogle(req, res) {
     return success(res, { user })
 }
 
-module.exports = { register, login, googleLogin, bindGoogle }
+// A04 登出：讓目前的 token 失效，前端另外清除自己存的 token
+async function logout(req, res) {
+    await userService.logout(req.user)
+    return success(res, null)
+}
+
+module.exports = { register, login, googleLogin, bindGoogle, logout }

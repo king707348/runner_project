@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const v = require('../../src/utils/validators')
 const { success, paginated, fail } = require('../../src/utils/response')
+const { toContainsPattern } = require('../../src/utils/sql')
 
 // 模擬 express 的 res，只記錄狀態碼與 body
 function mockRes() {
@@ -63,4 +64,34 @@ test('response.success / paginated / fail 格式', () => {
 
     // 未給 code 時預設為 ERROR；不再帶 fields
     assert.deepEqual(fail(mockRes(), 'x').body, { success: false, message: 'x' })
+})
+
+test('isValidDateOnly：只接受真實存在的 YYYY-MM-DD', () => {
+    assert.equal(v.isValidDateOnly('2026-12-27'), true)
+    assert.equal(v.isValidDateOnly('2028-02-29'), true)
+    // V8 的 Date.parse 會把 2026-02-30 進位成 3/2，必須擋下
+    for (const x of ['2026-02-30', '2026/12/27', '2026-12-27T00:00:00Z', '', null]) {
+        assert.equal(v.isValidDateOnly(x), false)
+    }
+})
+
+test('paginated：extraMeta 會合併進 meta，未提供時維持原格式', () => {
+    const res = mockRes()
+    paginated(res, [], { page: 1, pageSize: 8, total: 9 }, { statusCounts: { ALL: 9 } })
+    assert.deepEqual(res.body.meta, { page: 1, pageSize: 8, total: 9, totalPages: 2, statusCounts: { ALL: 9 } })
+    paginated(res, [], { page: 1, pageSize: 8, total: 0 })
+    assert.deepEqual(res.body.meta, { page: 1, pageSize: 8, total: 0, totalPages: 0 })
+})
+
+test('user.mapper 匯出 toIsoString', () => {
+    const { toIsoString } = require('../../src/mappers/user.mapper')
+    assert.equal(toIsoString(new Date('2026-10-09T03:02:00Z')), '2026-10-09T03:02:00.000Z')
+    assert.equal(toIsoString(null), null)
+})
+
+test('toContainsPattern：跳脫 \\、%、_ 後前後加上 %', () => {
+  assert.equal(toContainsPattern('馬拉松'), '%馬拉松%')
+  assert.equal(toContainsPattern('100%'), '%100\\%%')
+  assert.equal(toContainsPattern('a_b'), '%a\\_b%')
+  assert.equal(toContainsPattern('c:\\'), '%c:\\\\%')
 })

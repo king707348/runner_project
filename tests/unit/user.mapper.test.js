@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { toPublicUser } = require('../../src/mappers/user.mapper')
+const { toPublicUser, toAdminUserRow } = require('../../src/mappers/user.mapper')
 
 test('toPublicUser：轉成前端 User 格式且不含敏感欄位', () => {
     const result = toPublicUser({
@@ -28,4 +28,23 @@ test('toPublicUser：轉成前端 User 格式且不含敏感欄位', () => {
         mustChangePassword: false,
         createdAt: '2026-11-18T00:00:00.000Z',
     })
+})
+
+test('toAdminUserRow：只輸出 7 個欄位且不含敏感欄位，isSelf 以數值比較', () => {
+    const user = {
+        id: '7', nickname: '阿明', email: 'a@pacer.com', role: 'USER', authProvider: 'GOOGLE',
+        passwordHash: '$2b$10$secret', encryptedRefreshToken: 'secret', tokenVersion: 3,
+        createdAt: new Date('2026-11-18T00:00:00Z'),
+    }
+
+    assert.deepEqual(toAdminUserRow(user, 7), {
+        id: 7,
+        nickname: '阿明',
+        email: 'a@pacer.com',
+        role: 'USER',
+        authProvider: 'GOOGLE',
+        createdAt: '2026-11-18T00:00:00.000Z',
+        isSelf: true,
+    })
+    assert.equal(toAdminUserRow(user, '8').isSelf, false)
 })

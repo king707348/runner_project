@@ -59,6 +59,18 @@ function isValidDate(value) {
 }
 
 /**
+ * 是否為真實存在的 YYYY-MM-DD 日期（例如 2026-02-30 會回傳 false）。
+ * isValidDate 依賴 Date.parse，會把不存在的日期進位，寫入 DB 前需用此函式嚴格檢查。
+ * @param {*} value
+ * @returns {boolean}
+ */
+function isValidDateOnly(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/**
  * 是否為 UUID。
  * @param {*} value
  * @returns {boolean}
@@ -94,6 +106,7 @@ module.exports = {
   isValidNickname,
   isPositiveInteger,
   isValidDate,
+  isValidDateOnly,
   isUuid,
   parsePagination,
 };

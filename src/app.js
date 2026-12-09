@@ -73,7 +73,7 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec, {
   swaggerOptions: { persistAuthorization: true },
 }));
 
-// 業務 API（/me、/admin、/routes）與 /auth 相同，直接掛在根路徑，不加 /api/v1 前綴
+// 業務 API（/me、/events、/admin、/routes）與 /auth 相同，直接掛在根路徑，不加 /api/v1 前綴
 app.use(apiRouter);
 
 // 404 與全域錯誤處理必須放在所有路由之後

@@ -1,5 +1,6 @@
-const { getUserRepository } = require('../../db/data-source');
+const { AppDataSource, getUserRepository } = require('../../db/data-source');
 const { UserSchema } = require('../../db/entities');
+const { toContainsPattern } = require('../utils/sql');
 
 /**
  * 使用者資料存取層（Repository）。
@@ -93,6 +94,101 @@ class UserRepository {
     return repo.find({
       where,
       order: { createdAt: 'DESC' },
+    });
+  }
+
+  /**
+   * 依條件計算使用者筆數；未帶條件時為全部會員數。
+   * @param {{role?: 'USER'|'ADMIN'}} [where]
+   * @returns {Promise<number>}
+   */
+  async countUsers(where, manager) {
+    const repo = this.getRepository(manager);
+    return repo.countBy(where ?? {});
+  }
+
+  /**
+   * 套用後台會員列表的關鍵字條件：以 ILIKE（不分大小寫）模糊比對暱稱或 Email。
+   * @param {import('typeorm').SelectQueryBuilder} qb
+   * @param {string} [keyword]
+   */
+  applyKeyword(qb, keyword) {
+    if (keyword) {
+      qb.andWhere('(user.nickname ILIKE :keyword OR user.email ILIKE :keyword)', { keyword: toContainsPattern(keyword) });
+    }
+    return qb;
+  }
+
+  /**
+   * A25 後台會員列表：依關鍵字、角色篩選，依建立時間新到舊（同時間再依 id）排序並分頁。
+   * @param {{keyword?: string, role?: 'USER'|'ADMIN', limit: number, offset: number}} filters
+   * @returns {Promise<[object[], number]>} [該頁資料, 符合條件的總筆數]
+   */
+  async findAdminUsers({ keyword, role, limit, offset }, manager) {
+    const qb = this.getRepository(manager).createQueryBuilder('user');
+    this.applyKeyword(qb, keyword);
+    if (role) {
+      qb.andWhere('user.role = :role', { role });
+    }
+    return qb
+      .orderBy('user.createdAt', 'DESC')
+      // 建立時間相同時以 id 排序，避免換頁時資料重複或遺漏
+      .addOrderBy('user.id', 'DESC')
+      .skip(offset)
+      .take(limit)
+      .getManyAndCount();
+  }
+
+  /**
+   * 依角色統計會員數（只套用關鍵字，不套用角色篩選）。
+   * @param {{keyword?: string}} [filters]
+   * @returns {Promise<{USER: number, ADMIN: number}>}
+   */
+  async countUsersByRole({ keyword } = {}, manager) {
+    const qb = this.getRepository(manager)
+      .createQueryBuilder('user')
+      .select('user.role', 'role')
+      .addSelect('COUNT(*)', 'count');
+    this.applyKeyword(qb, keyword);
+    const rows = await qb.groupBy('user.role').getRawMany();
+
+    const counts = { USER: 0, ADMIN: 0 };
+    for (const row of rows) {
+      // COUNT(*) 在 PostgreSQL 為 bigint，會以字串回傳
+      counts[row.role] = Number(row.count);
+    }
+    return counts;
+  }
+
+  /**
+   * 將管理員降級為一般會員，但至少保留 1 位管理員。
+   * 在交易中以 SELECT ... FOR UPDATE 鎖住所有 ADMIN 列後再計數與更新，
+   * 兩位管理員同時互相降級時，後到的請求會等前一個交易結束並看到最新人數，不會變成 0 位管理員。
+   * 鎖定時依 id 排序，讓並發交易以相同順序取得鎖，避免死結。
+   * @param {number|string} id 要降級的會員 id
+   * @param {import('typeorm').EntityManager} [manager] 選用；未傳入時使用全域 DataSource 開交易
+   * @returns {Promise<'DEMOTED'|'LAST_ADMIN'|'NOT_ADMIN'>}
+   *   DEMOTED：已降級；LAST_ADMIN：只剩這 1 位管理員，未更新；
+   *   NOT_ADMIN：取得鎖時目標已不是管理員（被並發降級），未更新
+   */
+  async demoteAdminIfNotLast(id, manager) {
+    const runner = manager ?? AppDataSource;
+    return runner.transaction(async (tx) => {
+      const repo = this.getRepository(tx);
+      const admins = await repo
+        .createQueryBuilder('user')
+        .setLock('pessimistic_write')
+        .where('user.role = :role', { role: 'ADMIN' })
+        .orderBy('user.id', 'ASC')
+        .getMany();
+      if (!admins.some((admin) => String(admin.id) === String(id))) {
+        return 'NOT_ADMIN';
+      }
+      if (admins.length <= 1) {
+        return 'LAST_ADMIN';
+      }
+      await repo.update(id, { role: 'USER' });
+      return 'DEMOTED';
     });
   }
 
