@@ -173,6 +173,13 @@ test('POST /admin/events：驗證失敗回平面錯誤格式，成功直接發�
   assert.equal(invalid.status, 400);
   assert.deepEqual(invalid.json, { success: false, message: '請輸入活動名稱', code: 'VALIDATION_ERROR' });
 
+  // 封面網址會放進前台 <img src>，javascript: 等寫法不可寫入
+  const sizeBefore = db.size;
+  const badCover = await callApi('POST', '/admin/events', { ...payload, coverUrl: 'javascript:alert(1)' });
+  assert.equal(badCover.status, 400);
+  assert.deepEqual(badCover.json, { success: false, message: '封面圖片網址須以 https:// 或 /images/ 開頭', code: 'VALIDATION_ERROR' });
+  assert.equal(db.size, sizeBefore);
+
   const created = await callApi('POST', '/admin/events', payload);
   assert.equal(created.status, 201);
   assert.equal(created.json.data.status, 'PUBLISHED');

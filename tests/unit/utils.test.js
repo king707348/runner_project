@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const v = require('../../src/utils/validators')
 const { success, paginated, fail } = require('../../src/utils/response')
+const { toContainsPattern } = require('../../src/utils/sql')
 
 // 模擬 express 的 res，只記錄狀態碼與 body
 function mockRes() {
@@ -86,4 +87,11 @@ test('user.mapper 匯出 toIsoString', () => {
     const { toIsoString } = require('../../src/mappers/user.mapper')
     assert.equal(toIsoString(new Date('2026-10-09T03:02:00Z')), '2026-10-09T03:02:00.000Z')
     assert.equal(toIsoString(null), null)
+})
+
+test('toContainsPattern：跳脫 \\、%、_ 後前後加上 %', () => {
+  assert.equal(toContainsPattern('馬拉松'), '%馬拉松%')
+  assert.equal(toContainsPattern('100%'), '%100\\%%')
+  assert.equal(toContainsPattern('a_b'), '%a\\_b%')
+  assert.equal(toContainsPattern('c:\\'), '%c:\\\\%')
 })

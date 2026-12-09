@@ -166,6 +166,16 @@ const INVALID_CASES = [
   [{ county: 'a'.repeat(31) }, '縣市不可超過 30 字'],
   [{ coverUrl: `https://${'a'.repeat(500)}` }, '封面圖片網址不可超過 500 字'],
   [{ divisionName: 'a'.repeat(101) }, '組別名稱不可超過 100 字'],
+  // 封面網址會直接放進前台 <img src>，只接受 https:// 或 /images/ 開頭
+  [{ coverUrl: 'javascript:alert(1)' }, '封面圖片網址須以 https:// 或 /images/ 開頭'],
+  [{ coverUrl: 'JAVASCRIPT:alert(1)' }, '封面圖片網址須以 https:// 或 /images/ 開頭'],
+  [{ coverUrl: 'data:image/png;base64,AAAA' }, '封面圖片網址須以 https:// 或 /images/ 開頭'],
+  [{ coverUrl: 'http://cdn.example.com/a.jpg' }, '封面圖片網址須以 https:// 或 /images/ 開頭'],
+  [{ coverUrl: '//evil.example.com/a.jpg' }, '封面圖片網址須以 https:// 或 /images/ 開頭'],
+  [{ coverUrl: 'https://' }, '封面圖片網址須以 https:// 或 /images/ 開頭'],
+  [{ coverUrl: 'https://cdn.example.com/a b.jpg' }, '封面圖片網址須以 https:// 或 /images/ 開頭'],
+  [{ coverUrl: '/images/../admin' }, '封面圖片網址須以 https:// 或 /images/ 開頭'],
+  [{ coverUrl: '/uploads/a.jpg' }, '封面圖片網址須以 https:// 或 /images/ 開頭'],
 ];
 
 for (const [overrides, message] of INVALID_CASES) {
@@ -190,6 +200,18 @@ test('validateEventPayload：選填欄位送空字串視為未填', () => {
   assert.equal(result.divisionName, null);
   assert.equal(result.coverUrl, DEFAULT_COVER_URL);
   assert.equal(DEFAULT_COVER_URL, '/images/cover-meadow.jpg');
+});
+
+test('validateEventPayload：封面接受 S3、爬蟲保留的外部 https 網址與站內 /images/ 預設圖', () => {
+  for (const coverUrl of [
+    'https://pacer-covers.s3.ap-northeast-1.amazonaws.com/covers/2026/12/uuid.jpg',
+    'https://running.biji.co/static/default_jpg/competition_470x246.jpg',
+    '/images/cover-meadow.jpg',
+  ]) {
+    assert.equal(validateEventPayload(validPayload({ coverUrl })).coverUrl, coverUrl);
+  }
+  // 前後空白會先去除再檢查
+  assert.equal(validateEventPayload(validPayload({ coverUrl: '  /images/cover-meadow.jpg ' })).coverUrl, '/images/cover-meadow.jpg');
 });
 
 test('validateEventPayload：數字欄位接受數字字串', () => {
@@ -229,6 +251,16 @@ test('listEvents：預設每頁 8 筆、上限 50，statusCounts 含 ALL', async
   await service.listEvents({ pageSize: '100', keyword: '  花蓮 ' });
   assert.equal(eventRepo.lastListFilters.limit, 50);
   assert.equal(eventRepo.lastListFilters.keyword, '花蓮');
+});
+
+test('listEvents：status / category / source / county 送空字串視為未帶', async () => {
+  const { service, eventRepo } = createService([storedEvent(1, 'PENDING'), storedEvent(2, 'PUBLISHED')]);
+  const result = await service.listEvents({ status: '', category: '', source: '  ', county: '' });
+  assert.equal(result.pagination.total, 2);
+  assert.equal(eventRepo.lastListFilters.status, undefined);
+  assert.equal(eventRepo.lastListFilters.category, undefined);
+  assert.equal(eventRepo.lastListFilters.source, undefined);
+  assert.equal(eventRepo.lastListFilters.county, undefined);
 });
 
 // ===== getEvent =====

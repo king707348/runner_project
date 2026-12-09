@@ -1,5 +1,6 @@
 const { AppDataSource, getUserRepository } = require('../../db/data-source');
 const { UserSchema } = require('../../db/entities');
+const { toContainsPattern } = require('../utils/sql');
 
 /**
  * 使用者資料存取層（Repository）。
@@ -113,7 +114,7 @@ class UserRepository {
    */
   applyKeyword(qb, keyword) {
     if (keyword) {
-      qb.andWhere('(user.nickname ILIKE :keyword OR user.email ILIKE :keyword)', { keyword: `%${keyword}%` });
+      qb.andWhere('(user.nickname ILIKE :keyword OR user.email ILIKE :keyword)', { keyword: toContainsPattern(keyword) });
     }
     return qb;
   }

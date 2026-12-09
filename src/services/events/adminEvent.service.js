@@ -54,6 +54,10 @@ const TEXT_LENGTH_LIMITS = [
 
 const START_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+// 封面網址只接受 https:// 外部圖片（含 S3 與爬蟲上傳 S3 失敗時保留的原始網址）或 /images/ 開頭的站內預設圖，
+// 前台會直接放進 <img src>，擋下 javascript:、data:、http:// 等其他寫法
+const SITE_IMAGE_PATTERN = /^\/images\/[\w.-]+(\/[\w.-]+)*$/;
+
 // 賽事 id 為 PostgreSQL bigint：十進位、不可有前導 0，且不超過上限
 const BIGINT_ID_PATTERN = /^[1-9]\d{0,18}$/;
 const BIGINT_MAX = 9223372036854775807n;
@@ -98,6 +102,21 @@ function toNumberOrNaN(value) {
  */
 function optionalText(value) {
   return isBlank(value) ? null : String(value).trim();
+}
+
+/**
+ * 是否為可放進 <img src> 的封面網址：https:// 開頭且可解析的網址，或 /images/ 開頭的站內圖片路徑。
+ * @param {string} value 已去除前後空白的網址
+ * @returns {boolean}
+ */
+function isValidCoverUrl(value) {
+  if (SITE_IMAGE_PATTERN.test(value)) return !value.split('/').includes('..');
+  if (!value.startsWith('https://') || /\s/.test(value)) return false;
+  try {
+    return new URL(value).protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -155,6 +174,10 @@ function validateEventPayload(body) {
   if (startTime !== null && !START_TIME_PATTERN.test(startTime)) {
     throwValidation('起跑時間格式須為 HH:mm');
   }
+  const coverUrl = optionalText(data.coverUrl);
+  if (coverUrl !== null && !isValidCoverUrl(coverUrl)) {
+    throwValidation('封面圖片網址須以 https:// 或 /images/ 開頭');
+  }
 
   // 3. 日期先後：報名開始 ≤ 報名截止 ≤ 活動日期（YYYY-MM-DD 可直接以字串比較）
   if (registrationStart !== null && registrationStart > data.registrationEnd) {
@@ -176,7 +199,7 @@ function validateEventPayload(body) {
     registrationEnd: data.registrationEnd,
     registrationUrl: data.registrationUrl.trim(),
     description: optionalText(data.description),
-    coverUrl: optionalText(data.coverUrl) ?? DEFAULT_COVER_URL,
+    coverUrl: coverUrl ?? DEFAULT_COVER_URL,
     divisionName: optionalText(data.divisionName),
     distanceKm,
     feeNtd,
@@ -229,7 +252,10 @@ class AdminEventService {
    *   statusCounts: object}>}
    */
   async listEvents(query = {}) {
-    const { status, category, county, source } = query;
+    // 空字串的篩選（例如 ?status=）一律視為未帶，與後台會員列表的 role 篩選一致
+    const status = optionalText(query.status) ?? undefined;
+    const category = optionalText(query.category) ?? undefined;
+    const source = optionalText(query.source) ?? undefined;
     if (status !== undefined && !ADMIN_LIST_STATUSES.includes(status)) throwValidation('賽事狀態篩選值無效');
     if (category !== undefined && !EVENT_CATEGORIES.includes(category)) throwValidation('賽事分類篩選值無效');
     if (source !== undefined && !EVENT_SOURCES.includes(source)) throwValidation('資料來源篩選值無效');
@@ -239,7 +265,7 @@ class AdminEventService {
     const filters = {
       keyword: optionalText(query.keyword) ?? undefined,
       category,
-      county: optionalText(county) ?? undefined,
+      county: optionalText(query.county) ?? undefined,
       source,
     };
 

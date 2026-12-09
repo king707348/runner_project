@@ -139,8 +139,14 @@ test('issueTempPassword：產生可登入的臨時密碼並強制改密碼', asy
 
 test('issueTempPassword：會員不存在、id 非法、Google 會員', async () => {
     await assert.rejects(userService.issueTempPassword('999'), { statusCode: 404 })
-    await assert.rejects(userService.issueTempPassword('abc'), { statusCode: 404 })
+    // id 格式錯誤回 400，與後台賽事 API 一致
+    await assert.rejects(userService.issueTempPassword('abc'), { statusCode: 400, code: 'VALIDATION_ERROR', message: '會員編號格式錯誤' })
     await assert.rejects(userService.issueTempPassword('3'), { code: 'NO_PASSWORD_ACCOUNT' })
+})
+
+test('logout：遞增 tokenVersion，讓已發出的 token 失效', async () => {
+    await userService.logout({ id: '1' })
+    assert.equal(db.get('1').tokenVersion, 2)
 })
 
 test('generateTempPassword 每次不同且符合密碼規則', () => {
@@ -194,12 +200,20 @@ test('listUsers：rows 經 toAdminUserRow 並標示 isSelf', async () => {
     assert.equal(Object.hasOwn(rows[0], 'passwordHash'), false)
 })
 
-test('changeUserRole：查不到或 id 非法回 404', async () => {
-    for (const id of ['999', 'abc']) {
+test('changeUserRole：查不到回 404', async () => {
+    await assert.rejects(userService.changeUserRole({ id: 2 }, '999', 'ADMIN'), {
+        statusCode: 404,
+        code: 'NOT_FOUND',
+        message: '找不到此會員',
+    })
+})
+
+test('changeUserRole：id 格式錯誤回 400 VALIDATION_ERROR（與 /admin/events/:id 一致）', async () => {
+    for (const id of ['abc', '0', '-1', '1.5', '']) {
         await assert.rejects(userService.changeUserRole({ id: 2 }, id, 'ADMIN'), {
-            statusCode: 404,
-            code: 'NOT_FOUND',
-            message: '找不到此會員',
+            statusCode: 400,
+            code: 'VALIDATION_ERROR',
+            message: '會員編號格式錯誤',
         })
     }
 })
