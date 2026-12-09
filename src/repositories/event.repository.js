@@ -1,5 +1,6 @@
 const { getEventRepository } = require('../../db/data-source');
 const { EventSchema } = require('../../db/entities');
+const { toContainsPattern } = require('../utils/sql');
 
 /**
  * 賽事資料存取層（Repository）。
@@ -106,7 +107,7 @@ class EventRepository {
       qb.andWhere(
         '(event.name ILIKE :search OR event.venue ILIKE :search OR event.organizer ILIKE :search)',
         // ILIKE 為 PostgreSQL 不分大小寫的模糊比對
-        { search: `%${search}%` },
+        { search: toContainsPattern(search) },
       );
     }
 
@@ -136,7 +137,7 @@ class EventRepository {
   applyAdminFilters(qb, { keyword, category, county, source } = {}) {
     qb.where('event.status != :cancelled', { cancelled: 'CANCELLED' });
     if (keyword) {
-      qb.andWhere('event.name ILIKE :keyword', { keyword: `%${keyword}%` });
+      qb.andWhere('event.name ILIKE :keyword', { keyword: toContainsPattern(keyword) });
     }
     if (category) {
       qb.andWhere('event.category = :category', { category });
@@ -198,6 +199,100 @@ class EventRepository {
   }
 
   /**
+   * 前台列表與分類統計共用的篩選條件（不含分類）。
+   * 一律只取 PUBLISHED 且報名截止日（registrationEnd）不早於今天的賽事，CANCELLED、PENDING 等狀態不會出現。
+   * @param {import('typeorm').SelectQueryBuilder} qb
+   * @param {object} filters
+   * @param {string} filters.today 台灣時區的今天（YYYY-MM-DD）
+   * @param {string} [filters.keyword] 關鍵字，模糊比對名稱、縣市、鄉鎮區
+   * @param {string} [filters.county] 縣市
+   * @param {Array<{min: number|null, max: number|null}>} [filters.distanceRanges]
+   *   距離區間（左開右閉：min < distance_km ≤ max；null 表示不設限），多個區間以 OR 組合
+   * @param {string} [filters.dateFrom] 活動日期起（含）
+   * @param {string} [filters.dateTo] 活動日期迄（含）
+   */
+  applyPublicFilters(qb, { today, keyword, county, distanceRanges = [], dateFrom, dateTo }) {
+    qb.where('event.status = :published', { published: 'PUBLISHED' })
+      .andWhere('event.registrationEnd >= :today', { today });
+    if (keyword) {
+      qb.andWhere(
+        '(event.name ILIKE :keyword OR event.county ILIKE :keyword OR event.district ILIKE :keyword)',
+        { keyword: toContainsPattern(keyword) },
+      );
+    }
+    if (county) {
+      qb.andWhere('event.county = :county', { county });
+    }
+    if (distanceRanges.length > 0) {
+      const params = {};
+      const clauses = distanceRanges.map(({ min, max }, index) => {
+        const parts = [];
+        if (min !== null) {
+          parts.push(`event.distanceKm > :distMin${index}`);
+          params[`distMin${index}`] = min;
+        }
+        if (max !== null) {
+          parts.push(`event.distanceKm <= :distMax${index}`);
+          params[`distMax${index}`] = max;
+        }
+        return `(${parts.join(' AND ')})`;
+      });
+      qb.andWhere(`(${clauses.join(' OR ')})`, params);
+    }
+    if (dateFrom) {
+      qb.andWhere('event.eventDate >= :dateFrom', { dateFrom });
+    }
+    if (dateTo) {
+      qb.andWhere('event.eventDate <= :dateTo', { dateTo });
+    }
+    return qb;
+  }
+
+  /**
+   * A11 前台賽事列表：套用前台篩選與分類，依活動日期排序並分頁。
+   * @param {object} filters applyPublicFilters 的條件，另加：
+   * @param {string[]} [filters.categories] 賽事分類（可複選）
+   * @param {'ASC'|'DESC'} [filters.order='ASC'] 活動日期排序方向
+   * @param {number} filters.limit 每頁筆數
+   * @param {number} filters.offset 略過筆數
+   * @returns {Promise<[object[], number]>} [當頁資料, 總筆數]
+   */
+  async findPublicEvents({ categories = [], order = 'ASC', limit, offset, ...filters }, manager) {
+    const repo = this.getRepository(manager);
+    const qb = this.applyPublicFilters(repo.createQueryBuilder('event'), filters);
+    if (categories.length > 0) {
+      qb.andWhere('event.category IN (:...categories)', { categories });
+    }
+    // 同一天的賽事以 id 作次要排序，確保分頁不重複、不遺漏
+    qb.orderBy('event.eventDate', order)
+      .addOrderBy('event.id', 'ASC')
+      .take(limit)
+      .skip(offset);
+    return qb.getManyAndCount();
+  }
+
+  /**
+   * 依前台篩選條件統計各分類筆數（不套用分類篩選，讓篩選欄的數字不隨勾選分類改變）。
+   * @param {object} filters applyPublicFilters 的條件
+   * @returns {Promise<{MARATHON: number, ROAD_RUN: number, TRAIL: number, RELAY: number}>}
+   */
+  async countPublicEventsByCategory(filters, manager) {
+    const repo = this.getRepository(manager);
+    const qb = repo.createQueryBuilder('event')
+      .select('event.category', 'category')
+      .addSelect('COUNT(*)', 'count');
+    this.applyPublicFilters(qb, filters);
+    const rows = await qb.groupBy('event.category').getRawMany();
+
+    const counts = Object.fromEntries(EventSchema.options.columns.category.enum.map((category) => [category, 0]));
+    for (const row of rows) {
+      // COUNT(*) 在 PostgreSQL 為 bigint，會以字串回傳
+      counts[row.category] = Number(row.count);
+    }
+    return counts;
+  }
+
+  /**
    * 依條件計算賽事筆數。
    * @param {object} where TypeORM where 條件（不可含 undefined / null 值）
    * @returns {Promise<number>}
@@ -208,15 +303,14 @@ class EventRepository {
   }
 
   /**
-   * 計算指定時間之後發布的已上架賽事筆數。
+   * 計算指定時間之後發布過的賽事筆數（只看 publishedAt，發布後又下架或刪除的賽事也會計入）。
    * @param {Date} since 起算時間（含）
    * @returns {Promise<number>}
    */
   async countPublishedSince(since, manager) {
     const repo = this.getRepository(manager);
     return repo.createQueryBuilder('event')
-      .where('event.status = :status', { status: 'PUBLISHED' })
-      .andWhere('event.publishedAt >= :since', { since })
+      .where('event.publishedAt >= :since', { since })
       .getCount();
   }
 

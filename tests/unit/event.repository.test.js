@@ -104,12 +104,79 @@ test('countEventsBy / countPublishedSince / findLatestPendingEvents', async () =
   assert.equal(await repo.countPublishedSince(since, fakeManager({ createQueryBuilder: () => countQb })), 6);
   const countConditions = countQb.calls.filter(([prop]) => prop === 'where' || prop === 'andWhere');
   assert.ok(countConditions.some(([, , params]) => params?.since === since));
-  assert.ok(countConditions.some(([, , params]) => params?.status === 'PUBLISHED'));
+  // 本月發布過即計入（之後下架、刪除也算），不可再限制目前狀態
+  assert.equal(countConditions.length, 1);
+  assert.ok(countConditions.every(([, sql]) => !sql.includes('status')));
 
   let findOptions;
   const pending = await repo.findLatestPendingEvents(4, fakeManager({ find: async (options) => { findOptions = options; return [{ id: '1' }]; } }));
   assert.deepEqual(pending, [{ id: '1' }]);
   assert.deepEqual(findOptions, { where: { status: 'PENDING' }, order: { submittedAt: 'DESC' }, take: 4 });
+});
+
+test('關鍵字 ILIKE 參數會跳脫 \\、%、_', async () => {
+  const eventQb = createFakeQueryBuilder();
+  await new EventRepository().findAdminEvents(
+    { keyword: '100%_\\', limit: 8, offset: 0 },
+    fakeManager({ createQueryBuilder: () => eventQb }),
+  );
+  assert.ok(eventQb.calls.some(([prop, , params]) => prop === 'andWhere' && params?.keyword === '%100\\%\\_\\\\%'));
+
+  const userQb = createFakeQueryBuilder();
+  await new UserRepository().findAdminUsers({ keyword: 'a_b', limit: 8, offset: 0 }, fakeManager({ createQueryBuilder: () => userQb }));
+  assert.ok(userQb.calls.some(([prop, , params]) => prop === 'andWhere' && params?.keyword === '%a\\_b%'));
+});
+
+test('findPublicEvents：只取 PUBLISHED 且未截止，套用篩選、距離級距 OR 組合，依活動日期排序並分頁', async () => {
+  const qb = createFakeQueryBuilder({ manyAndCount: [[{ id: '1' }], 1] });
+  const result = await new EventRepository().findPublicEvents({
+    today: '2026-12-09',
+    keyword: '日月潭',
+    county: '南投縣',
+    distanceRanges: [{ min: null, max: 5 }, { min: 42.2, max: null }],
+    dateFrom: '2026-12-01',
+    dateTo: '2027-01-31',
+    categories: ['MARATHON', 'TRAIL'],
+    order: 'DESC',
+    limit: 6,
+    offset: 6,
+  }, fakeManager({ createQueryBuilder: () => qb }));
+
+  assert.deepEqual(result, [[{ id: '1' }], 1]);
+  const conditions = qb.calls.filter(([prop]) => prop === 'where' || prop === 'andWhere');
+  assert.ok(conditions.some(([, sql, params]) => sql === 'event.status = :published' && params.published === 'PUBLISHED'));
+  assert.ok(conditions.some(([, sql, params]) => sql === 'event.registrationEnd >= :today' && params.today === '2026-12-09'));
+  assert.ok(conditions.some(([, sql, params]) => sql.includes('event.district ILIKE :keyword') && params.keyword === '%日月潭%'));
+  assert.ok(conditions.some(([, , params]) => params?.county === '南投縣'));
+  assert.ok(conditions.some(([, sql, params]) => sql === '((event.distanceKm <= :distMax0) OR (event.distanceKm > :distMin1))'
+    && params.distMax0 === 5 && params.distMin1 === 42.2));
+  assert.ok(conditions.some(([, , params]) => params?.dateFrom === '2026-12-01'));
+  assert.ok(conditions.some(([, , params]) => params?.dateTo === '2027-01-31'));
+  assert.ok(conditions.some(([, sql, params]) => sql.includes('IN (:...categories)') && params.categories.length === 2));
+  assert.deepEqual(callsOf(qb, 'orderBy')[0], ['orderBy', 'event.eventDate', 'DESC']);
+  assert.deepEqual(callsOf(qb, 'addOrderBy')[0], ['addOrderBy', 'event.id', 'ASC']);
+  assert.deepEqual(callsOf(qb, 'take')[0], ['take', 6]);
+  assert.deepEqual(callsOf(qb, 'skip')[0], ['skip', 6]);
+});
+
+test('findPublicEvents：未帶篩選時只有狀態與截止日兩個條件，預設近到遠', async () => {
+  const qb = createFakeQueryBuilder();
+  await new EventRepository().findPublicEvents({ today: '2026-12-09', limit: 6, offset: 0 }, fakeManager({ createQueryBuilder: () => qb }));
+  assert.equal(qb.calls.filter(([prop]) => prop === 'where' || prop === 'andWhere').length, 2);
+  assert.deepEqual(callsOf(qb, 'orderBy')[0], ['orderBy', 'event.eventDate', 'ASC']);
+});
+
+test('countPublicEventsByCategory：不套用分類篩選，未出現的分類補 0', async () => {
+  const qb = createFakeQueryBuilder({ rawMany: [{ category: 'MARATHON', count: '18' }, { category: 'RELAY', count: '5' }] });
+  const result = await new EventRepository().countPublicEventsByCategory(
+    { today: '2026-12-09', county: '南投縣', categories: ['MARATHON'] },
+    fakeManager({ createQueryBuilder: () => qb }),
+  );
+  assert.deepEqual(result, { MARATHON: 18, ROAD_RUN: 0, TRAIL: 0, RELAY: 5 });
+  const conditions = qb.calls.filter(([prop]) => prop === 'where' || prop === 'andWhere');
+  assert.ok(conditions.some(([, , params]) => params?.county === '南投縣'));
+  assert.ok(conditions.every(([, sql]) => !sql.includes('categories')));
+  assert.deepEqual(callsOf(qb, 'groupBy')[0].slice(1), ['event.category']);
 });
 
 test('countUsers：可依條件計數，未帶條件為全部', async () => {

@@ -1,6 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { toAdminEventRow, toAdminEventDetail, toCrawlLog } = require('../../src/mappers/event.mapper');
+const {
+  toAdminEventRow,
+  toAdminEventDetail,
+  toCrawlLog,
+  toEventSummary,
+  toEventDetail,
+  daysUntilDeadline,
+  toRegistrationBadge,
+} = require('../../src/mappers/event.mapper');
 
 /** 建立一筆完整的賽事 entity（模擬 TypeORM 讀出的資料：id 為字串、時間為 Date） */
 function buildEvent(overrides = {}) {
@@ -94,4 +102,48 @@ test('toCrawlLog：operator 取暱稱，排程無操作者為 null', () => {
     failureReason: '連線逾時',
   });
   assert.equal(toCrawlLog({ ...base, operator: { nickname: '林管理' } }).operator, '林管理');
+});
+
+test('daysUntilDeadline / toRegistrationBadge：截止當天 0 天、剩 7 天為即將截止、剩 8 天為報名中', () => {
+  const today = '2026-12-09';
+  assert.equal(daysUntilDeadline('2026-12-09', today), 0);
+  assert.equal(daysUntilDeadline('2026-12-16', today), 7);
+  assert.equal(daysUntilDeadline('2026-12-17', today), 8);
+  // 跨年、跨月也以整天計算
+  assert.equal(daysUntilDeadline('2027-01-01', today), 23);
+  assert.equal(toRegistrationBadge(0), 'CLOSING_SOON');
+  assert.equal(toRegistrationBadge(7), 'CLOSING_SOON');
+  assert.equal(toRegistrationBadge(8), 'OPEN');
+});
+
+test('toEventSummary：前台卡片格式，回傳單一 distanceKm 與 badge', () => {
+  const event = buildEvent({ registrationEnd: '2026-12-31' });
+  assert.deepEqual(toEventSummary(event, '2026-12-09'), {
+    id: 201,
+    name: event.name,
+    category: event.category,
+    county: event.county,
+    district: event.district,
+    eventDate: event.eventDate,
+    registrationEnd: '2026-12-31',
+    distanceKm: event.distanceKm,
+    badge: 'OPEN',
+    coverUrl: event.coverUrl,
+  });
+});
+
+test('toEventDetail：平面組別欄位、daysUntilDeadline 與 badge，不含管理用欄位', () => {
+  const event = buildEvent({ registrationEnd: '2026-12-12', startTime: '06:30:00' });
+  const detail = toEventDetail(event, '2026-12-09');
+  assert.equal(detail.id, 201);
+  assert.equal(detail.daysUntilDeadline, 3);
+  assert.equal(detail.badge, 'CLOSING_SOON');
+  assert.equal(detail.startTime, '06:30');
+  assert.equal(detail.distanceKm, event.distanceKm);
+  for (const field of ['divisionName', 'feeNtd', 'venue', 'organizer', 'registrationUrl']) {
+    assert.ok(Object.hasOwn(detail, field), field);
+  }
+  for (const field of ['status', 'source', 'sourceName', 'sourceUrl', 'updatedBy', 'publishedAt', 'divisions', 'distancesKm']) {
+    assert.equal(Object.hasOwn(detail, field), false, field);
+  }
 });
