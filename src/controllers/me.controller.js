@@ -4,6 +4,7 @@
 const { success } = require('../utils/response');
 const { toPublicUser } = require('../mappers/user.mapper');
 const userService = require('../services/user.service');
+const healthService = require('../services/health/health.service');
 const { signAccessToken } = require('../services/auth.service');
 
 /** GET /me：取得目前登入者資料 */
@@ -30,4 +31,10 @@ async function deleteMe(req, res) {
   return success(res, null);
 }
 
-module.exports = { getMe, updateMe, changeMyPassword, deleteMe };
+/** GET /me/health-analysis：取得目前登入者的 Google Fitness 健康分析資料 */
+async function getHealthAnalysis(req, res) {
+  const result = await healthService.getHealthAnalysis(req.user.id, req.query?.range);
+  return success(res, result);
+}
+
+module.exports = { getMe, updateMe, changeMyPassword, deleteMe, getHealthAnalysis };
