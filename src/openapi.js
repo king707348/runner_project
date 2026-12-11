@@ -430,6 +430,43 @@ module.exports = {
                 }
             }
         },
+        '/me/health-analysis': {
+            get: {
+                tags: ['Me'],
+                summary: '取得目前登入者的個人健康分析（A15，資料來源為 Google Fitness REST API）',
+                description: '需攜帶有效 JWT 且帳號已綁定 Google 並授權以下 Google Fitness OAuth scopes：https://www.googleapis.com/auth/fitness.activity.read、https://www.googleapis.com/auth/fitness.location.read、https://www.googleapis.com/auth/fitness.heart_rate.read。',
+                security: [{ bearerAuth: [] }],
+                parameters: [
+                    {
+                        name: 'range',
+                        in: 'query',
+                        required: false,
+                        schema: { type: 'string', enum: ['4W', '8W', '12W', '6M', '1Y'], default: '8W' },
+                        description: '週跑量分析區間（預設 8W）'
+                    }
+                ],
+                responses: {
+                    200: okResponse('成功取得健康分析資料', { $ref: '#/components/schemas/HealthAnalysis' }),
+                    400: errorResponse('查詢區間參數無效', {
+                        validationError: ['VALIDATION_ERROR', 'range 參數無效，僅支援 4W、8W、12W、6M、1Y']
+                    }),
+                    401: errorResponse('未登入或 JWT 無效', {
+                        unauthorized: ['UNAUTHORIZED', '未提供認證權杖，請先登入']
+                    }),
+                    403: errorResponse('尚未綁定 Google 帳號、授權已失效或缺少健康資料讀取權限', {
+                        googleNotLinked: ['GOOGLE_NOT_LINKED', '尚未綁定 Google 帳號，請先綁定後再查看健康分析'],
+                        googleReauthRequired: ['GOOGLE_REAUTH_REQUIRED', 'Google 授權已失效，請重新綁定 Google 帳號'],
+                        googleScopeRequired: ['GOOGLE_SCOPE_REQUIRED', '尚未授權讀取 Google 健康資料，請重新綁定 Google 帳號']
+                    }),
+                    502: errorResponse('無法連線至 Google 或取得 Google Fitness 資料失敗（暫時性故障，不應視為未綁定）', {
+                        upstreamFitnessUnavailable: ['UPSTREAM_FITNESS_UNAVAILABLE', '無法取得 Google 健康資料，請稍後再試']
+                    }),
+                    503: errorResponse('Google OAuth 憑證尚未設定', {
+                        notConfigured: ['FITNESS_AUTH_NOT_CONFIGURED', 'Google 登入尚未設定']
+                    })
+                }
+            }
+        },
 
         // ===== 前台賽事（A11–A12）=====
         '/events': {
@@ -1193,6 +1230,90 @@ module.exports = {
                     distanceKm: { type: 'number', example: 21.1 },
                     feeNtd: { type: 'integer', nullable: true, example: 1200 },
                     startTime: { type: 'string', nullable: true, example: '06:00', description: 'HH:mm' }
+                }
+            },
+            HealthAnalysis: {
+                type: 'object',
+                properties: {
+                    range: { type: 'string', enum: ['4W', '8W', '12W', '6M', '1Y'], example: '8W' },
+                    syncedAt: { type: 'string', format: 'date-time', example: '2026-06-10T04:00:00.000Z' },
+                    headline: { type: 'string', example: '近 8 週週跑量成長 18%，狀態穩定提升' },
+                    summary: {
+                        type: 'object',
+                        properties: {
+                            runnerType: { type: 'string', example: '規律慢跑者' },
+                            todaySuggestion: { type: 'string', example: '輕鬆跑 6 km' },
+                            dataQuality: {
+                                type: 'object',
+                                properties: {
+                                    days: { type: 'integer', example: 10 },
+                                    validTrainings: { type: 'integer', example: 4 },
+                                    note: { type: 'string', example: '已套用步頻與運動強度篩選' }
+                                }
+                            }
+                        }
+                    },
+                    today: {
+                        type: 'object',
+                        properties: {
+                            steps: { type: 'integer', example: 8420 },
+                            distanceKm: { type: 'number', example: 6.5 },
+                            caloriesKcal: { type: 'integer', example: 481 },
+                            activeMinutes: { type: 'integer', example: 45 }
+                        }
+                    },
+                    weeklyMileage: {
+                        type: 'object',
+                        properties: {
+                            growthPercent: { type: 'integer', example: 18 },
+                            weeks: {
+                                type: 'array',
+                                items: {
+                                    type: 'object',
+                                    properties: {
+                                        week: { type: 'integer', example: 1 },
+                                        km: { type: 'number', example: 22.5 },
+                                        type: { type: 'string', enum: ['NORMAL', 'DELOAD', 'CURRENT'] }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    achievements: {
+                        type: 'object',
+                        properties: {
+                            unlocked: { type: 'integer', example: 3 },
+                            total: { type: 'integer', example: 5 },
+                            items: {
+                                type: 'array',
+                                items: {
+                                    type: 'object',
+                                    properties: {
+                                        key: { type: 'string', enum: ['MAX_DAILY_STEPS', 'STREAK_DAYS', 'TOTAL_DISTANCE'] },
+                                        title: { type: 'string', example: '單日最高步數' },
+                                        value: { type: 'string', example: '12,000 步' },
+                                        unlocked: { type: 'boolean', example: true }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    trainings: {
+                        type: 'array',
+                        items: {
+                            type: 'object',
+                            properties: {
+                                name: { type: 'string', example: '河濱晨跑' },
+                                startedAt: { type: 'string', format: 'date-time' },
+                                distanceKm: { type: 'number', example: 6.25 },
+                                durationMin: { type: 'integer', example: 35 },
+                                paceSecPerKm: { type: 'integer', nullable: true, example: 336 },
+                                avgHeartRate: { type: 'integer', nullable: true, example: 152 },
+                                caloriesKcal: { type: 'integer', example: 410 },
+                                quality: { type: 'string', enum: ['VALID', 'FILTERED'], example: 'VALID' }
+                            }
+                        }
+                    }
                 }
             },
             ErrorBody: {
