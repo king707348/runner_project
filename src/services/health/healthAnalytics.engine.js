@@ -177,32 +177,25 @@ function buildAchievements(dailyBuckets, totalDistanceKm, validTrainingsCount, a
       value: totalDistanceValue,
       unlocked: distanceUnlocked,
     },
-  ];
-
-  if (consistencyUnlocked) {
-    items.push({
+    {
       key: 'TRAINING_CONSISTENCY',
       title: '規律訓練達成',
-      value: `近 ${DATA_QUALITY_DAYS} 天完成 ${validTrainingsCount} 筆有效訓練`,
-      unlocked: true,
-    });
-  }
-  if (progressionUnlocked) {
-    items.push({
+      value: consistencyUnlocked
+        ? `近 ${DATA_QUALITY_DAYS} 天完成 ${validTrainingsCount} 筆有效訓練`
+        : `近 ${DATA_QUALITY_DAYS} 天完成 ${validTrainingsCount} / 3 筆有效訓練`,
+      unlocked: consistencyUnlocked,
+    },
+    {
       key: 'WEEKLY_PROGRESSION',
       title: '週跑量穩定成長',
-      value: `週跑量成長 +${growthPercent}%（均 ${round1(avgWeeklyKm)} km/週）`,
-      unlocked: true,
-    });
-  }
+      value: progressionUnlocked
+        ? `週跑量成長 +${growthPercent}%（均 ${round1(avgWeeklyKm)} km/週）`
+        : `均 ${round1(avgWeeklyKm)} km/週（目標 ≥10 km 且正成長）`,
+      unlocked: progressionUnlocked,
+    },
+  ];
 
-  const unlocked = [
-    maxStepsUnlocked,
-    streakUnlocked,
-    distanceUnlocked,
-    consistencyUnlocked,
-    progressionUnlocked,
-  ].filter(Boolean).length;
+  const unlocked = items.filter((item) => item.unlocked).length;
 
   return {
     unlocked,

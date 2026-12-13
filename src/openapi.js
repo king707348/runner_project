@@ -229,7 +229,7 @@ module.exports = {
         '/auth/google': {
             post: {
                 summary: 'Log in or register with Google OAuth',
-                description: '需要 Google OAuth scopes: openid email profile。以 authorization code 交換並驗證使用者資料；既有相同 Email 帳號不會自動綁定，需先登入後呼叫綁定 API。',
+                description: '前端導向 Google OAuth 同意畫面時必須帶入參數：access_type=offline、prompt=consent，以及 scopes：openid email profile https://www.googleapis.com/auth/fitness.activity.read https://www.googleapis.com/auth/fitness.location.read https://www.googleapis.com/auth/fitness.heart_rate.read。以 authorization code 交換並驗證使用者資料；若未取得必備 Fitness scope 會標記 needsReauth=true；既有相同 Email 帳號不會自動綁定，需先登入後呼叫綁定 API。',
                 requestBody: {
                     required: true,
                     content: {
@@ -292,7 +292,7 @@ module.exports = {
         '/auth/google/bind': {
             post: {
                 summary: 'Bind Google to the authenticated user account',
-                description: '需攜帶有效 JWT。Google OAuth 需授權 scopes: openid email profile。綁定成功僅回傳 { user }，不會簽發或回傳新的 JWT，且不會變更既有密碼登入方式。',
+                description: '需攜帶有效 JWT。前端導向 Google OAuth 同意畫面時必須帶入參數：access_type=offline、prompt=consent，以及 scopes：openid email profile https://www.googleapis.com/auth/fitness.activity.read https://www.googleapis.com/auth/fitness.location.read https://www.googleapis.com/auth/fitness.heart_rate.read。綁定成功僅回傳 { user }，不會簽發或回傳新的 JWT，且不會變更既有密碼登入方式。',
                 security: [{ bearerAuth: [] }],
                 requestBody: {
                     required: true,
@@ -434,7 +434,7 @@ module.exports = {
             get: {
                 tags: ['Me'],
                 summary: '取得目前登入者的個人健康分析（A15，資料來源為 Google Fitness REST API）',
-                description: '需攜帶有效 JWT 且帳號已綁定 Google 並授權以下 Google Fitness OAuth scopes：https://www.googleapis.com/auth/fitness.activity.read、https://www.googleapis.com/auth/fitness.location.read、https://www.googleapis.com/auth/fitness.heart_rate.read。',
+                description: '需攜帶有效 JWT 且帳號已綁定 Google 並授權以下 Google Fitness OAuth scopes：https://www.googleapis.com/auth/fitness.activity.read、https://www.googleapis.com/auth/fitness.location.read、https://www.googleapis.com/auth/fitness.heart_rate.read。回傳結果依 userId + range 快取 5 分鐘。注意：weeklyMileage 加總 Google Fit 每日總移動距離（包含跑步與日常步行）。',
                 security: [{ bearerAuth: [] }],
                 parameters: [
                     {
@@ -454,15 +454,42 @@ module.exports = {
                         unauthorized: ['UNAUTHORIZED', '未提供認證權杖，請先登入']
                     }),
                     403: errorResponse('尚未綁定 Google 帳號、授權已失效或缺少健康資料讀取權限', {
-                        googleNotLinked: ['GOOGLE_NOT_LINKED', '尚未綁定 Google 帳號，請先綁定後再查看健康分析'],
+                        googleNotLinked: ['GOOGLE_NOT_LINKED', '尚未綁定 Google 帳號，請先綁定後再使用此功能'],
                         googleReauthRequired: ['GOOGLE_REAUTH_REQUIRED', 'Google 授權已失效，請重新綁定 Google 帳號'],
                         googleScopeRequired: ['GOOGLE_SCOPE_REQUIRED', '尚未授權讀取 Google 健康資料，請重新綁定 Google 帳號']
                     }),
                     502: errorResponse('無法連線至 Google 或取得 Google Fitness 資料失敗（暫時性故障，不應視為未綁定）', {
                         upstreamFitnessUnavailable: ['UPSTREAM_FITNESS_UNAVAILABLE', '無法取得 Google 健康資料，請稍後再試']
                     }),
-                    503: errorResponse('Google OAuth 憑證尚未設定', {
-                        notConfigured: ['FITNESS_AUTH_NOT_CONFIGURED', 'Google 登入尚未設定']
+                    503: errorResponse('Google OAuth 憑證尚未設定或 Google Cloud 專案未啟用 Fitness API（不應視為未綁定）', {
+                        notConfigured: ['FITNESS_AUTH_NOT_CONFIGURED', 'Google 登入尚未設定'],
+                        fitnessApiUnavailable: ['FITNESS_API_UNAVAILABLE', 'Google Fitness 服務目前無法使用，請聯絡管理員']
+                    })
+                }
+            }
+        },
+        '/me/race-recommendation': {
+            get: {
+                tags: ['Me'],
+                summary: '依近 8 個完整週純跑步訓練紀錄推薦賽事距離級距（A13）',
+                description: '需攜帶有效 JWT 且已綁定 Google。僅統計已結束的近 8 個完整週（台灣時區週一至週日，不含進行中的本週）之純跑步紀錄（Google Fit activityType 8、56、57、58，且距離 ≥ 1 km、時長 ≥ 10 分鐘）。推薦規則（平均週跑量與最長單次距離皆須達標，回傳相鄰 1～2 個級距）：平均 ≥ 60 km 且最長 ≥ 30 km → K22_42、ULTRA；平均 ≥ 35 km 且最長 ≥ 20 km → K11_21、K22_42；平均 ≥ 18 km 且最長 ≥ 10 km → K6_10、K11_21；平均 ≥ 8 km 且最長 ≥ 5 km → LE_5K、K6_10；其餘已達 3 筆有效跑步者 → LE_5K；少於 3 筆時回傳 200 與空陣列 distanceBuckets: []。結果以 userId 快取 5 分鐘。',
+                security: [{ bearerAuth: [] }],
+                responses: {
+                    200: okResponse('成功取得賽事距離推薦（資料不足時亦回傳 200 且 distanceBuckets 為空陣列）', { $ref: '#/components/schemas/RaceRecommendation' }),
+                    401: errorResponse('未登入或 JWT 無效', {
+                        unauthorized: ['UNAUTHORIZED', '未提供認證權杖，請先登入']
+                    }),
+                    403: errorResponse('尚未綁定 Google 帳號、授權已失效或缺少健康資料讀取權限', {
+                        googleNotLinked: ['GOOGLE_NOT_LINKED', '尚未綁定 Google 帳號，請先綁定後再使用此功能'],
+                        googleReauthRequired: ['GOOGLE_REAUTH_REQUIRED', 'Google 授權已失效，請重新綁定 Google 帳號'],
+                        googleScopeRequired: ['GOOGLE_SCOPE_REQUIRED', '尚未授權讀取 Google 健康資料，請重新綁定 Google 帳號']
+                    }),
+                    502: errorResponse('無法連線至 Google 或取得 Google Fitness 資料失敗', {
+                        upstreamFitnessUnavailable: ['UPSTREAM_FITNESS_UNAVAILABLE', '無法取得 Google 健康資料，請稍後再試']
+                    }),
+                    503: errorResponse('Google OAuth 憑證尚未設定或 Google Cloud 專案未啟用 Fitness API', {
+                        notConfigured: ['FITNESS_AUTH_NOT_CONFIGURED', 'Google 登入尚未設定'],
+                        fitnessApiUnavailable: ['FITNESS_API_UNAVAILABLE', 'Google Fitness 服務目前無法使用，請聯絡管理員']
                     })
                 }
             }
@@ -1264,6 +1291,7 @@ module.exports = {
                     },
                     weeklyMileage: {
                         type: 'object',
+                        description: '依 Google Fit 每日總移動距離（含跑步與日常步行）按週加總',
                         properties: {
                             growthPercent: { type: 'integer', example: 18 },
                             weeks: {
@@ -1289,7 +1317,7 @@ module.exports = {
                                 items: {
                                     type: 'object',
                                     properties: {
-                                        key: { type: 'string', enum: ['MAX_DAILY_STEPS', 'STREAK_DAYS', 'TOTAL_DISTANCE'] },
+                                        key: { type: 'string', enum: ['MAX_DAILY_STEPS', 'STREAK_DAYS', 'TOTAL_DISTANCE', 'TRAINING_CONSISTENCY', 'WEEKLY_PROGRESSION'] },
                                         title: { type: 'string', example: '單日最高步數' },
                                         value: { type: 'string', example: '12,000 步' },
                                         unlocked: { type: 'boolean', example: true }
@@ -1310,10 +1338,29 @@ module.exports = {
                                 paceSecPerKm: { type: 'integer', nullable: true, example: 336 },
                                 avgHeartRate: { type: 'integer', nullable: true, example: 152 },
                                 caloriesKcal: { type: 'integer', example: 410 },
-                                quality: { type: 'string', enum: ['VALID', 'FILTERED'], example: 'VALID' }
+                                quality: { type: 'string', enum: ['VALID'], example: 'VALID' }
                             }
                         }
                     }
+                }
+            },
+            RaceRecommendation: {
+                type: 'object',
+                properties: {
+                    distanceBuckets: {
+                        type: 'array',
+                        items: { type: 'string', enum: ['LE_5K', 'K6_10', 'K11_21', 'K22_42', 'ULTRA'] },
+                        example: ['K6_10', 'K11_21']
+                    },
+                    basis: {
+                        type: 'object',
+                        properties: {
+                            weeks: { type: 'integer', example: 8 },
+                            avgWeeklyKm: { type: 'number', example: 22.5 },
+                            longestRunKm: { type: 'number', example: 12.3 }
+                        }
+                    },
+                    message: { type: 'string', example: '近 8 週平均週跑量 22.5 km、最長單次 12.3 km，建議 10K～半馬' }
                 }
             },
             ErrorBody: {

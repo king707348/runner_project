@@ -11,6 +11,18 @@ const GOOGLE_HEALTH_SCOPES = Object.freeze([
   'https://www.googleapis.com/auth/fitness.heart_rate.read',
 ]);
 
+const REQUIRED_FITNESS_SCOPES = Object.freeze([
+  'https://www.googleapis.com/auth/fitness.activity.read',
+  'https://www.googleapis.com/auth/fitness.location.read',
+]);
+
+const SCOPE_ERROR_REASONS = new Set([
+  'ACCESS_TOKEN_SCOPE_INSUFFICIENT',
+  'insufficientPermissions',
+]);
+
+const MAX_SESSION_CONCURRENCY = 6;
+
 const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_AGGREGATE_CHUNK_MS = 84 * DAY_MS;
@@ -120,6 +132,29 @@ function parseBucketMetrics(bucket) {
   };
 }
 
+function extractGoogleErrorInfo(payload) {
+  const errObj = payload && typeof payload === 'object' ? payload.error : null;
+  const message = typeof errObj?.message === 'string' ? errObj.message : null;
+  const reasons = [];
+
+  if (Array.isArray(errObj?.details)) {
+    for (const detail of errObj.details) {
+      if (typeof detail?.reason === 'string' && detail.reason) {
+        reasons.push(detail.reason);
+      }
+    }
+  }
+  if (Array.isArray(errObj?.errors)) {
+    for (const item of errObj.errors) {
+      if (typeof item?.reason === 'string' && item.reason) {
+        reasons.push(item.reason);
+      }
+    }
+  }
+
+  return { message, reasons: [...new Set(reasons)] };
+}
+
 async function fetchGoogleFitJson(url, options, fetchImpl) {
   let response;
   try {
@@ -127,23 +162,43 @@ async function fetchGoogleFitJson(url, options, fetchImpl) {
       ...options,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
+  } catch (err) {
+    logger.warn({ errMessage: err?.message }, 'Google Fitness API 連線失敗');
     throw new AppError('無法取得 Google 健康資料，請稍後再試', 502, 'UPSTREAM_FITNESS_UNAVAILABLE');
   }
 
-  if (response.status === 401) {
-    throw new AppError('Google 授權已失效，請重新綁定 Google 帳號', 403, 'GOOGLE_REAUTH_REQUIRED');
-  }
-  if (response.status === 403) {
-    throw new AppError('尚未授權讀取 Google 健康資料，請重新綁定 Google 帳號', 403, 'GOOGLE_SCOPE_REQUIRED');
-  }
   if (!response.ok) {
+    let errorBody = null;
+    try {
+      errorBody = await response.json();
+    } catch {
+      // 非 JSON 錯誤回應維持 null
+    }
+
+    const { message, reasons } = extractGoogleErrorInfo(errorBody);
+    logger.warn(
+      { status: response.status, googleMessage: message, googleReasons: reasons },
+      'Google Fitness API 回應錯誤',
+    );
+
+    if (response.status === 403) {
+      if (reasons.some((r) => SCOPE_ERROR_REASONS.has(r))) {
+        throw new AppError('尚未授權讀取 Google 健康資料，請重新綁定 Google 帳號', 403, 'GOOGLE_SCOPE_REQUIRED');
+      }
+      throw new AppError('Google Fitness 服務目前無法使用，請聯絡管理員', 503, 'FITNESS_API_UNAVAILABLE');
+    }
+
+    if (response.status === 401) {
+      throw new AppError('無法取得 Google 健康資料，請稍後再試', 502, 'UPSTREAM_FITNESS_UNAVAILABLE');
+    }
+
     throw new AppError('無法取得 Google 健康資料，請稍後再試', 502, 'UPSTREAM_FITNESS_UNAVAILABLE');
   }
 
   try {
     return await response.json();
   } catch {
+    logger.warn({ status: response.status }, 'Google Fitness API 回應格式無效');
     throw new AppError('無法取得 Google 健康資料，請稍後再試', 502, 'UPSTREAM_FITNESS_UNAVAILABLE');
   }
 }
@@ -252,15 +307,12 @@ async function fetchSessionHeartRate({ accessToken, startMs, endMs, durationMill
     return heartRates.length > 0
       ? Math.round(heartRates.reduce((s, v) => s + v, 0) / heartRates.length)
       : null;
-  } catch (error) {
-    if (error?.code === 'GOOGLE_REAUTH_REQUIRED') {
-      throw error;
-    }
+  } catch {
     return null;
   }
 }
 
-async function fetchSessionMetrics({ accessToken, session, fetchImpl }) {
+async function fetchSessionMetrics({ accessToken, session, includeHeartRate = true, fetchImpl }) {
   const startMs = Number(session.startTimeMillis);
   const endMs = Number(session.endTimeMillis);
   const durationMillis = Math.max(1, endMs - startMs);
@@ -283,7 +335,9 @@ async function fetchSessionMetrics({ accessToken, session, fetchImpl }) {
       },
       fetchImpl,
     ),
-    fetchSessionHeartRate({ accessToken, startMs, endMs, durationMillis, fetchImpl }),
+    includeHeartRate
+      ? fetchSessionHeartRate({ accessToken, startMs, endMs, durationMillis, fetchImpl })
+      : Promise.resolve(null),
   ]);
 
   const combined = {
@@ -305,6 +359,7 @@ async function fetchSessionMetrics({ accessToken, session, fetchImpl }) {
 
   return {
     name: sessionName,
+    activityType: Number(session.activityType),
     startedAt: new Date(startMs).toISOString(),
     durationMin: Math.round((endMs - startMs) / 60000),
     durationSec: Math.round((endMs - startMs) / 1000),
@@ -315,10 +370,44 @@ async function fetchSessionMetrics({ accessToken, session, fetchImpl }) {
   };
 }
 
-async function fetchRecentSessions({ accessToken, nowMs, fetchImpl }) {
-  const startIso = new Date(nowMs - SESSION_LOOKBACK_DAYS * DAY_MS).toISOString();
-  const endIso = new Date(nowMs).toISOString();
-  const query = new URLSearchParams({ startTime: startIso, endTime: endIso });
+async function runWithConcurrency(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workerCount = Math.min(concurrency, items.length);
+
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor;
+      cursor += 1;
+      try {
+        results[idx] = { status: 'fulfilled', value: await worker(items[idx]) };
+      } catch (reason) {
+        results[idx] = { status: 'rejected', reason };
+      }
+    }
+  }));
+
+  return results;
+}
+
+async function fetchRecentSessions({
+  accessToken,
+  nowMs,
+  startMs: customStartMs,
+  endMs: customEndMs,
+  lookbackDays = SESSION_LOOKBACK_DAYS,
+  maxSessions = MAX_RECENT_SESSIONS,
+  runningOnly = false,
+  includeHeartRate = true,
+  strictErrors = false,
+  fetchImpl,
+}) {
+  const windowStartMs = customStartMs ?? (nowMs - lookbackDays * DAY_MS);
+  const windowEndMs = customEndMs ?? nowMs;
+  const query = new URLSearchParams({
+    startTime: new Date(windowStartMs).toISOString(),
+    endTime: new Date(windowEndMs).toISOString(),
+  });
   const data = await fetchGoogleFitJson(
     `${GOOGLE_FIT_SESSIONS_URL}?${query.toString()}`,
     {
@@ -328,40 +417,66 @@ async function fetchRecentSessions({ accessToken, nowMs, fetchImpl }) {
     fetchImpl,
   );
 
+  const allowedTypes = runningOnly ? RUNNING_ACTIVITY_TYPES : RUNNING_WALKING_ACTIVITY_TYPES;
   const filtered = (data?.session || [])
     .filter((s) => {
       const startMs = Number(s?.startTimeMillis);
       const endMs = Number(s?.endTimeMillis);
-      return RUNNING_WALKING_ACTIVITY_TYPES.has(Number(s?.activityType))
+      return allowedTypes.has(Number(s?.activityType))
         && Number.isFinite(startMs)
         && Number.isFinite(endMs)
+        && startMs >= windowStartMs
+        && startMs < windowEndMs
         && (endMs - startMs) >= MIN_SESSION_DURATION_MS;
     })
-    .sort((a, b) => {
-      const aRunning = RUNNING_ACTIVITY_TYPES.has(Number(a.activityType)) ? 1 : 0;
-      const bRunning = RUNNING_ACTIVITY_TYPES.has(Number(b.activityType)) ? 1 : 0;
-      if (bRunning !== aRunning) return bRunning - aRunning;
-      return Number(b.startTimeMillis) - Number(a.startTimeMillis);
-    })
-    .slice(0, MAX_RECENT_SESSIONS);
+    .sort((a, b) => Number(b.startTimeMillis) - Number(a.startTimeMillis))
+    .slice(0, maxSessions);
 
   if (filtered.length === 0) {
     return [];
   }
 
-  const settled = await Promise.allSettled(
-    filtered.map((session) => fetchSessionMetrics({ accessToken, session, fetchImpl })),
+  const settled = await runWithConcurrency(
+    filtered,
+    MAX_SESSION_CONCURRENCY,
+    (session) => fetchSessionMetrics({ accessToken, session, includeHeartRate, fetchImpl }),
   );
 
   const results = [];
+  let firstError = null;
   for (const item of settled) {
     if (item.status === 'fulfilled') {
       results.push(item.value);
-    } else if (item.reason?.code === 'GOOGLE_REAUTH_REQUIRED') {
-      throw item.reason;
+    } else {
+      const code = item.reason?.code;
+      if (code === 'GOOGLE_SCOPE_REQUIRED' || code === 'FITNESS_API_UNAVAILABLE' || strictErrors) {
+        throw item.reason;
+      }
+      if (!firstError) {
+        firstError = item.reason;
+      }
     }
   }
+  if (results.length === 0 && firstError) {
+    throw firstError;
+  }
   return results;
+}
+
+async function fetchGoogleRunningSessions({ accessToken, weeks = 8, now = new Date(), fetchImpl = fetch }) {
+  const currentWeekMondayMs = getTaipeiWeekMondayMs(now.getTime());
+  const windowStartMs = currentWeekMondayMs - weeks * 7 * DAY_MS;
+  return fetchRecentSessions({
+    accessToken,
+    nowMs: now.getTime(),
+    startMs: windowStartMs,
+    endMs: currentWeekMondayMs,
+    maxSessions: 60,
+    runningOnly: true,
+    includeHeartRate: false,
+    strictErrors: true,
+    fetchImpl,
+  });
 }
 
 async function fetchGoogleHealthData({ accessToken, rangeWeeks, now = new Date(), fetchImpl = fetch }) {
@@ -437,8 +552,11 @@ async function fetchGoogleHealthData({ accessToken, rangeWeeks, now = new Date()
 
 module.exports = {
   GOOGLE_HEALTH_SCOPES,
+  REQUIRED_FITNESS_SCOPES,
+  RUNNING_ACTIVITY_TYPES,
   refreshGoogleAccessToken,
   fetchGoogleHealthData,
+  fetchGoogleRunningSessions,
   toTaipeiDateString,
   getTaipeiDayStartMs,
   getTaipeiWeekMondayMs,

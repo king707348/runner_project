@@ -4,6 +4,7 @@ const {
   GOOGLE_HEALTH_SCOPES,
   refreshGoogleAccessToken,
   fetchGoogleHealthData,
+  fetchGoogleRunningSessions,
 } = require('../../src/services/health/googleFit.client');
 
 const originalClientId = process.env.GOOGLE_CLIENT_ID;
@@ -167,6 +168,7 @@ test('fetchGoogleHealthData splits 6M and 1Y windows into <=84-day chunks and pa
   assert.equal(result.rawSessions.length, 1);
   assert.deepEqual(result.rawSessions[0], {
     name: '河濱晨跑',
+    activityType: 8,
     startedAt: new Date(sessionStartMs).toISOString(),
     durationMin: 35,
     durationSec: 2100,
@@ -177,7 +179,7 @@ test('fetchGoogleHealthData splits 6M and 1Y windows into <=84-day chunks and pa
   });
 });
 
-test('fetchGoogleHealthData prioritizes running sessions over short walks and degrades gracefully when heart_rate returns 403', async () => {
+test('fetchGoogleHealthData filters out short walks (<10 min) and degrades gracefully when heart_rate returns 403', async () => {
   const now = new Date('2026-06-10T04:00:00.000Z');
   const baseMs = now.getTime();
   const shortWalks = Array.from({ length: 12 }, (_, idx) => ({
@@ -237,23 +239,46 @@ test('fetchGoogleHealthData prioritizes running sessions over short walks and de
   assert.equal(result.rawSessions[0].avgHeartRate, null);
 });
 
-test('fetchGoogleHealthData maps 401, 403, and network errors accurately', async () => {
+test('fetchGoogleHealthData maps 401, 403 scope vs SERVICE_DISABLED, and network errors accurately', async () => {
   await assert.rejects(
     () => fetchGoogleHealthData({
       accessToken: 'tok',
       rangeWeeks: 4,
-      fetchImpl: async () => new Response('unauthorized', { status: 401 }),
+      fetchImpl: async () => new Response(JSON.stringify({
+        error: { code: 401, message: 'Invalid Credentials' },
+      }), { status: 401 }),
     }),
-    (err) => err.statusCode === 403 && err.code === 'GOOGLE_REAUTH_REQUIRED',
+    (err) => err.statusCode === 502 && err.code === 'UPSTREAM_FITNESS_UNAVAILABLE',
   );
 
   await assert.rejects(
     () => fetchGoogleHealthData({
       accessToken: 'tok',
       rangeWeeks: 4,
-      fetchImpl: async () => new Response('forbidden', { status: 403 }),
+      fetchImpl: async () => new Response(JSON.stringify({
+        error: {
+          code: 403,
+          message: 'Request had insufficient authentication scopes.',
+          details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }],
+        },
+      }), { status: 403 }),
     }),
     (err) => err.statusCode === 403 && err.code === 'GOOGLE_SCOPE_REQUIRED',
+  );
+
+  await assert.rejects(
+    () => fetchGoogleHealthData({
+      accessToken: 'tok',
+      rangeWeeks: 4,
+      fetchImpl: async () => new Response(JSON.stringify({
+        error: {
+          code: 403,
+          message: 'Fitness API has not been used in project before or it is disabled.',
+          details: [{ reason: 'SERVICE_DISABLED' }],
+        },
+      }), { status: 403 }),
+    }),
+    (err) => err.statusCode === 503 && err.code === 'FITNESS_API_UNAVAILABLE',
   );
 
   await assert.rejects(
@@ -266,4 +291,51 @@ test('fetchGoogleHealthData maps 401, 403, and network errors accurately', async
     }),
     (err) => err.statusCode === 502 && err.code === 'UPSTREAM_FITNESS_UNAVAILABLE',
   );
+});
+
+test('fetchGoogleRunningSessions queries 8+ weeks and keeps only running activity types without walking', async () => {
+  const now = new Date('2026-06-10T04:00:00.000Z');
+  const runStart = now.getTime() - 20 * 24 * 3600000;
+  const runEnd = runStart + 45 * 60 * 1000;
+  const walkStart = now.getTime() - 5 * 24 * 3600000;
+  const walkEnd = walkStart + 40 * 60 * 1000;
+
+  let heartRateRequested = false;
+  const sessions = await fetchGoogleRunningSessions({
+    accessToken: 'valid-token',
+    weeks: 8,
+    now,
+    fetchImpl: async (url, options) => {
+      if (url.includes('/sessions')) {
+        return new Response(JSON.stringify({
+          session: [
+            { name: '20天前長跑', activityType: 8, startTimeMillis: String(runStart), endTimeMillis: String(runEnd) },
+            { name: '5天前健走', activityType: 7, startTimeMillis: String(walkStart), endTimeMillis: String(walkEnd) },
+          ],
+        }), { status: 200 });
+      }
+      if (url.includes('/dataset:aggregate')) {
+        const body = JSON.parse(options.body);
+        if (body.aggregateBy.some((a) => a.dataTypeName === 'com.google.heart_rate.bpm')) {
+          heartRateRequested = true;
+        }
+        return new Response(JSON.stringify({
+          bucket: [{
+            startTimeMillis: String(runStart),
+            dataset: [
+              { dataSourceId: 'derived:com.google.distance.delta:merge', point: [{ value: [{ fpVal: 10500 }] }] },
+              { dataSourceId: 'derived:com.google.calories.expended:merge', point: [{ value: [{ fpVal: 620 }] }] },
+              { dataSourceId: 'derived:com.google.step_count.delta:merge', point: [{ value: [{ intVal: 8200 }] }] },
+            ],
+          }],
+        }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+
+  assert.equal(heartRateRequested, false);
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].name, '20天前長跑');
+  assert.equal(sessions[0].distanceKm, 10.5);
 });

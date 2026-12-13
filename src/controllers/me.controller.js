@@ -37,4 +37,10 @@ async function getHealthAnalysis(req, res) {
   return success(res, result);
 }
 
-module.exports = { getMe, updateMe, changeMyPassword, deleteMe, getHealthAnalysis };
+/** GET /me/race-recommendation：依近 8 週純跑步訓練紀錄推薦賽事距離級距（A13） */
+async function getRaceRecommendation(req, res) {
+  const result = await healthService.getRaceRecommendation(req.user.id);
+  return success(res, result);
+}
+
+module.exports = { getMe, updateMe, changeMyPassword, deleteMe, getHealthAnalysis, getRaceRecommendation };

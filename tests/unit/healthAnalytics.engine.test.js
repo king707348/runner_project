@@ -47,7 +47,8 @@ test('handles zero-data users gracefully without NaN or Infinity', () => {
   assert.equal(report.weeklyMileage.growthPercent, 0);
   assert.equal(report.achievements.unlocked, 0);
   assert.equal(report.achievements.total, 5);
-  assert.equal(report.achievements.items.length, 3);
+  assert.equal(report.achievements.items.length, 5);
+  assert.equal(report.achievements.items.filter((item) => item.unlocked).length, 0);
   assert.deepEqual(report.trainings, []);
   assert.equal(Number.isFinite(report.weeklyMileage.growthPercent), true);
 });

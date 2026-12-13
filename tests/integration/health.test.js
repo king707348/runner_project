@@ -2,8 +2,9 @@ const assert = require('node:assert/strict');
 const { after, before, beforeEach, test } = require('node:test');
 const jwt = require('jsonwebtoken');
 const app = require('../../src/app');
-const { userRepository } = require('../../src/repositories/user.repository');
+const { userRepository } = require('../../src/repositories');
 const { encryptToken, decryptToken } = require('../../src/utils/token-crypto');
+const { clearHealthCache } = require('../../src/services/health/health.service');
 
 let server;
 let baseUrl;
@@ -67,6 +68,7 @@ before(async () => {
 });
 
 beforeEach(() => {
+  clearHealthCache();
   currentUser = null;
   existingEmailUser = null;
   existingOAuthUser = null;
@@ -267,7 +269,7 @@ test('GET /me/health-analysis returns full HealthAnalysis shape for a valid Goog
     assert.equal(data.weeklyMileage.weeks.length, 4);
     assert.equal(data.weeklyMileage.weeks[3].type, 'CURRENT');
     assert.equal(data.achievements.total, 5);
-    assert.equal(data.achievements.items.length, 3);
+    assert.equal(data.achievements.items.length, 5);
     assert.equal(data.trainings.length, 1);
     assert.equal(data.trainings[0].name, '大安森林公園慢跑');
     assert.equal(data.trainings[0].avgHeartRate, 148);
@@ -330,14 +332,20 @@ test('GET /me/health-analysis handles corrupted token, 403 scope error, 502 tran
   assert.equal((await corruptRes.json()).code, 'GOOGLE_REAUTH_REQUIRED');
   assert.deepEqual(updatedCalls[0], { id: '16', fields: { needsReauth: true } });
 
-  // 3. 403 scope missing flips needsReauth=true
+  // 3. 403 ACCESS_TOKEN_SCOPE_INSUFFICIENT flips needsReauth=true
   updatedCalls = [];
   currentUser = { ...currentUser, id: '17', needsReauth: false, encryptedRefreshToken: encryptToken('valid-token') };
   await withMockedFetch(async (url) => {
     if (url === 'https://oauth2.googleapis.com/token') {
       return new Response(JSON.stringify({ access_token: 'fit-token', expires_in: 3600 }), { status: 200 });
     }
-    return new Response('forbidden', { status: 403 });
+    return new Response(JSON.stringify({
+      error: {
+        code: 403,
+        message: 'Insufficient scopes',
+        details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }],
+      },
+    }), { status: 403 });
   }, async () => {
     const scopeRes = await fetch(`${baseUrl}/me/health-analysis`, {
       headers: { Authorization: `Bearer ${signUserToken(currentUser)}` },
@@ -347,7 +355,30 @@ test('GET /me/health-analysis handles corrupted token, 403 scope error, 502 tran
     assert.deepEqual(updatedCalls[0], { id: '17', fields: { needsReauth: true } });
   });
 
-  // 4. 502 transient error uses non-GOOGLE_ code and does NOT flip needsReauth
+  // 4. 403 SERVICE_DISABLED returns 503 FITNESS_API_UNAVAILABLE and does NOT flip needsReauth
+  updatedCalls = [];
+  currentUser = { ...currentUser, id: '19', needsReauth: false, encryptedRefreshToken: encryptToken('valid-token') };
+  await withMockedFetch(async (url) => {
+    if (url === 'https://oauth2.googleapis.com/token') {
+      return new Response(JSON.stringify({ access_token: 'fit-token', expires_in: 3600 }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      error: {
+        code: 403,
+        message: 'Fitness API has not been used in project before or it is disabled.',
+        details: [{ reason: 'SERVICE_DISABLED' }],
+      },
+    }), { status: 403 });
+  }, async () => {
+    const disabledRes = await fetch(`${baseUrl}/me/health-analysis`, {
+      headers: { Authorization: `Bearer ${signUserToken(currentUser)}` },
+    });
+    assert.equal(disabledRes.status, 503);
+    assert.equal((await disabledRes.json()).code, 'FITNESS_API_UNAVAILABLE');
+    assert.equal(updatedCalls.length, 0);
+  });
+
+  // 5. 502 transient error uses non-GOOGLE_ code and does NOT flip needsReauth
   updatedCalls = [];
   currentUser = { ...currentUser, id: '18', needsReauth: false, encryptedRefreshToken: encryptToken('valid-token') };
   await withMockedFetch(async (url) => {
@@ -442,7 +473,6 @@ test('POST /auth/google and POST /auth/google/bind persist encrypted refresh tok
     assert.equal(loginRes.status, 200);
     assert.equal(typeof createdUserPayload.encryptedRefreshToken, 'string');
     assert.equal(decryptToken(createdUserPayload.encryptedRefreshToken), '1//persisted-refresh-token');
-    assert.ok(createdUserPayload.tokenExpiresAt instanceof Date);
     assert.equal(createdUserPayload.needsReauth, false);
 
     // Now test POST /auth/google/bind persisting encryptedRefreshToken
@@ -471,6 +501,157 @@ test('POST /auth/google and POST /auth/google/bind persist encrypted refresh tok
     assert.equal(updatedCalls.length, 1);
     assert.equal(decryptToken(updatedCalls[0].fields.encryptedRefreshToken), '1//persisted-refresh-token');
     assert.equal(updatedCalls[0].fields.needsReauth, false);
-    assert.ok(updatedCalls[0].fields.tokenExpiresAt instanceof Date);
+  });
+});
+
+test('POST /auth/google marks needsReauth=true when tokenData.scope lacks Fitness scopes', async () => {
+  await withMockedFetch(async (url) => {
+    if (url === 'https://oauth2.googleapis.com/token') {
+      return new Response(JSON.stringify({
+        access_token: 'google-access',
+        refresh_token: '1//no-fitness-scope-token',
+        scope: 'openid email profile',
+      }), { status: 200 });
+    }
+    if (url === 'https://www.googleapis.com/oauth2/v3/userinfo') {
+      return new Response(JSON.stringify({
+        sub: 'google-sub-noscope',
+        email: 'noscope@gmail.com',
+        email_verified: true,
+        name: 'NoScope Runner',
+      }), { status: 200 });
+    }
+    throw new Error(`Unexpected external fetch: ${url}`);
+  }, async () => {
+    const loginRes = await fetch(`${baseUrl}/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: 'auth-code-noscope',
+        redirectUri: 'https://runner.example.com/auth/callback',
+      }),
+    });
+    assert.equal(loginRes.status, 200);
+    assert.equal(createdUserPayload.needsReauth, true);
+  });
+});
+
+test('GET /me/race-recommendation returns 200 recommendation from 8 completed weeks of running and caches result', async () => {
+  currentUser = {
+    id: '25',
+    email: 'marathoner@gmail.com',
+    role: 'USER',
+    tokenVersion: 1,
+    hasOauth: true,
+    needsReauth: false,
+    encryptedRefreshToken: encryptToken('valid-refresh'),
+  };
+
+  let googleTokenCalls = 0;
+  const nowMs = Date.now();
+  // Create 16 running sessions spaced across the past 8 completed weeks (starting 10 days ago)
+  const sessions = Array.from({ length: 16 }, (_, idx) => {
+    const startMs = nowMs - (10 + idx * 3) * 24 * 3600000;
+    return {
+      name: `跑步 ${idx + 1}`,
+      activityType: 8,
+      startTimeMillis: String(startMs),
+      endTimeMillis: String(startMs + 60 * 60 * 1000),
+    };
+  });
+
+  await withMockedFetch(async (url) => {
+    if (url === 'https://oauth2.googleapis.com/token') {
+      googleTokenCalls += 1;
+      return new Response(JSON.stringify({ access_token: 'fit-access', expires_in: 3600 }), { status: 200 });
+    }
+    if (url.includes('/sessions')) {
+      return new Response(JSON.stringify({ session: sessions }), { status: 200 });
+    }
+    if (url.includes('/dataset:aggregate')) {
+      return new Response(JSON.stringify({
+        bucket: [{
+          dataset: [
+            { dataSourceId: 'derived:com.google.distance.delta:merge', point: [{ value: [{ fpVal: 11000 }] }] },
+            { dataSourceId: 'derived:com.google.calories.expended:merge', point: [{ value: [{ fpVal: 650 }] }] },
+            { dataSourceId: 'derived:com.google.step_count.delta:merge', point: [{ value: [{ intVal: 9000 }] }] },
+          ],
+        }],
+      }), { status: 200 });
+    }
+    throw new Error(`Unexpected external fetch: ${url}`);
+  }, async () => {
+    const first = await fetch(`${baseUrl}/me/race-recommendation`, {
+      headers: { Authorization: `Bearer ${signUserToken(currentUser)}` },
+    });
+    const firstBody = await first.json();
+    assert.equal(first.status, 200);
+    assert.equal(firstBody.success, true);
+    assert.deepEqual(firstBody.data.distanceBuckets, ['K6_10', 'K11_21']);
+    assert.equal(firstBody.data.basis.weeks, 8);
+    assert.equal(firstBody.data.basis.longestRunKm, 11);
+    assert.equal(googleTokenCalls, 1);
+
+    // Second request within 5 minutes should hit cache without calling Google again
+    const second = await fetch(`${baseUrl}/me/race-recommendation`, {
+      headers: { Authorization: `Bearer ${signUserToken(currentUser)}` },
+    });
+    assert.equal(second.status, 200);
+    assert.equal(googleTokenCalls, 1);
+
+    // If user is later marked needsReauth=true, cached data must NOT bypass auth check
+    currentUser = { ...currentUser, needsReauth: true };
+    const afterReauth = await fetch(`${baseUrl}/me/race-recommendation`, {
+      headers: { Authorization: `Bearer ${signUserToken(currentUser)}` },
+    });
+    assert.equal(afterReauth.status, 403);
+    assert.equal((await afterReauth.json()).code, 'GOOGLE_REAUTH_REQUIRED');
+  });
+});
+
+test('GET /me/race-recommendation propagates 503 FITNESS_API_UNAVAILABLE from session aggregate without caching fake 200', async () => {
+  currentUser = {
+    id: '26',
+    email: 'runner26@gmail.com',
+    role: 'USER',
+    tokenVersion: 1,
+    hasOauth: true,
+    needsReauth: false,
+    encryptedRefreshToken: encryptToken('valid-refresh'),
+  };
+
+  const sessionStart = Date.now() - 14 * 24 * 3600000;
+  await withMockedFetch(async (url) => {
+    if (url === 'https://oauth2.googleapis.com/token') {
+      return new Response(JSON.stringify({ access_token: 'fit-access', expires_in: 3600 }), { status: 200 });
+    }
+    if (url.includes('/sessions')) {
+      return new Response(JSON.stringify({
+        session: [{
+          name: '跑步',
+          activityType: 8,
+          startTimeMillis: String(sessionStart),
+          endTimeMillis: String(sessionStart + 40 * 60 * 1000),
+        }],
+      }), { status: 200 });
+    }
+    if (url.includes('/dataset:aggregate')) {
+      return new Response(JSON.stringify({
+        error: {
+          code: 403,
+          message: 'Fitness API disabled',
+          details: [{ reason: 'SERVICE_DISABLED' }],
+        },
+      }), { status: 403 });
+    }
+    throw new Error(`Unexpected external fetch: ${url}`);
+  }, async () => {
+    const res = await fetch(`${baseUrl}/me/race-recommendation`, {
+      headers: { Authorization: `Bearer ${signUserToken(currentUser)}` },
+    });
+    const body = await res.json();
+    assert.equal(res.status, 503);
+    assert.equal(body.code, 'FITNESS_API_UNAVAILABLE');
+    assert.equal(updatedCalls.length, 0);
   });
 });

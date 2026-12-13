@@ -3,6 +3,8 @@ const jwt = require('jsonwebtoken')
 const AppError = require('../utils/app-error')
 const logger = require('../utils/logger')
 const { encryptToken } = require('../utils/token-crypto')
+const { REQUIRED_FITNESS_SCOPES } = require('./health/googleFit.client')
+const { clearHealthCache } = require('./health/health.service')
 const { userRepository } = require('../repositories')
 const { toPublicUser } = require('../mappers/user.mapper')
 
@@ -135,15 +137,21 @@ async function exchangeGoogleCode(code, redirectUri, { authFailureStatus = 401 }
     const refreshToken = typeof tokenData.refresh_token === 'string' && tokenData.refresh_token
         ? tokenData.refresh_token
         : null
-    const tokenExpiresAt = typeof tokenData.expires_in === 'number'
-        ? new Date(Date.now() + tokenData.expires_in * 1000)
-        : null
+    let hasFitnessScope = true
+    if (typeof tokenData.scope === 'string') {
+        const grantedScopes = new Set(tokenData.scope.split(/\s+/).filter(Boolean))
+        const missingScopes = REQUIRED_FITNESS_SCOPES.filter((scope) => !grantedScopes.has(scope))
+        if (missingScopes.length > 0) {
+            hasFitnessScope = false
+            logger.warn({ missingScopes }, 'Google OAuth 未取得完整 Fitness 讀取權限')
+        }
+    }
     return {
         id: profile.sub,
         email,
         nickname: (profileNickname.length < 2 ? 'Google User' : profileNickname).slice(0, 20),
         refreshToken,
-        tokenExpiresAt,
+        hasFitnessScope,
     }
 }
 
@@ -223,8 +231,7 @@ async function loginWithGoogle({ code, redirectUri }) {
                 oauthId: googleProfile.id,
                 oauthEmail: googleProfile.email,
                 encryptedRefreshToken: googleProfile.refreshToken ? encryptToken(googleProfile.refreshToken) : null,
-                tokenExpiresAt: googleProfile.tokenExpiresAt,
-                needsReauth: false,
+                needsReauth: !googleProfile.hasFitnessScope,
             })
         } catch (error) {
             if (error?.driverError?.code !== '23505') {
@@ -238,13 +245,14 @@ async function loginWithGoogle({ code, redirectUri }) {
     } else if (googleProfile.refreshToken) {
         user = await userRepository.updateUser(user.id, {
             encryptedRefreshToken: encryptToken(googleProfile.refreshToken),
-            tokenExpiresAt: googleProfile.tokenExpiresAt,
-            needsReauth: false,
+            needsReauth: !googleProfile.hasFitnessScope,
         }) || user
-    } else if (googleProfile.tokenExpiresAt) {
+        clearHealthCache(user.id)
+    } else if (!googleProfile.hasFitnessScope) {
         user = await userRepository.updateUser(user.id, {
-            tokenExpiresAt: googleProfile.tokenExpiresAt,
+            needsReauth: true,
         }) || user
+        clearHealthCache(user.id)
     }
 
     return createLoginResult(user)
@@ -272,11 +280,12 @@ async function bindGoogleAccount({ userId, code, redirectUri }) {
         oauthProvider: 'GOOGLE',
         oauthId: googleProfile.id,
         oauthEmail: googleProfile.email,
-        tokenExpiresAt: googleProfile.tokenExpiresAt,
     }
     if (googleProfile.refreshToken) {
         updateFields.encryptedRefreshToken = encryptToken(googleProfile.refreshToken)
-        updateFields.needsReauth = false
+        updateFields.needsReauth = !googleProfile.hasFitnessScope
+    } else if (!googleProfile.hasFitnessScope) {
+        updateFields.needsReauth = true
     } else if (!user.needsReauth) {
         updateFields.needsReauth = false
     }
@@ -291,6 +300,7 @@ async function bindGoogleAccount({ userId, code, redirectUri }) {
         throw error
     }
 
+    clearHealthCache(user.id)
     return toPublicUser(updatedUser)
 }
 

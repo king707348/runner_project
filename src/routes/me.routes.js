@@ -15,5 +15,6 @@ router.patch('/', meController.updateMe);
 router.put('/password', meController.changeMyPassword);
 router.delete('/', meController.deleteMe);
 router.get('/health-analysis', meController.getHealthAnalysis);
+router.get('/race-recommendation', meController.getRaceRecommendation);
 
 module.exports = router;
