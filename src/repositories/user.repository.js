@@ -62,6 +62,19 @@ class UserRepository {
   }
 
   /**
+   * 依 id 查詢使用者，並額外取出 encryptedRefreshToken（預設 select: false），供第三方 OAuth 換發存取權杖使用。
+   * 回傳資料含加密後的 refresh token，切勿直接回給前端。
+   */
+  async findUserWithOAuthTokenById(id, manager) {
+    const repo = this.getRepository(manager);
+    return repo
+      .createQueryBuilder('user')
+      .addSelect('user.encryptedRefreshToken')
+      .where('user.id = :id', { id })
+      .getOne();
+  }
+
+  /**
    * 依 Email 查詢登入所需資料，額外選取預設隱藏的密碼雜湊。
    */
   async findUserByEmailForLogin(email, manager) {

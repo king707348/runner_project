@@ -5,21 +5,10 @@ const { isValidDateOnly, parsePagination } = require('../../utils/validators');
 const { toEventSummary, toEventDetail } = require('../../mappers/event.mapper');
 const { parseEventId } = require('./adminEvent.service');
 const { getTodayInTaipei } = require('./eventCrawler.service');
+const { DISTANCE_BUCKETS } = require('../../utils/distance-buckets');
 
 // 賽事分類的允許值直接取自 entity 定義，避免重複維護
 const EVENT_CATEGORIES = EventSchema.options.columns.category.enum;
-
-/**
- * 距離級距（左開右閉：min < distanceKm ≤ max；null 表示不設限）。
- * 半馬 21.0975 km、全馬 42.195 km 存入 numeric(6,2) 後為 21.10、42.20，分別落在 K11_21、K22_42。
- */
-const DISTANCE_BUCKETS = {
-  LE_5K: { min: null, max: 5 },
-  K6_10: { min: 5, max: 10 },
-  K11_21: { min: 10, max: 21.1 },
-  K22_42: { min: 21.1, max: 42.2 },
-  ULTRA: { min: 42.2, max: null },
-};
 
 // 排序參數 → 活動日期排序方向
 const SORT_ORDERS = { eventDate: 'ASC', '-eventDate': 'DESC' };

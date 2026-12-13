@@ -2,6 +2,9 @@ const bcrypt = require('bcrypt')
 const jwt = require('jsonwebtoken')
 const AppError = require('../utils/app-error')
 const logger = require('../utils/logger')
+const { encryptToken } = require('../utils/token-crypto')
+const { REQUIRED_FITNESS_SCOPES } = require('./health/googleFit.client')
+const { clearHealthCache } = require('./health/health.service')
 const { userRepository } = require('../repositories')
 const { toPublicUser } = require('../mappers/user.mapper')
 
@@ -131,10 +134,24 @@ async function exchangeGoogleCode(code, redirectUri, { authFailureStatus = 401 }
     const profileNickname = typeof profile.name === 'string' && profile.name.trim()
         ? profile.name.trim()
         : fallbackNickname
+    const refreshToken = typeof tokenData.refresh_token === 'string' && tokenData.refresh_token
+        ? tokenData.refresh_token
+        : null
+    let hasFitnessScope = true
+    if (typeof tokenData.scope === 'string') {
+        const grantedScopes = new Set(tokenData.scope.split(/\s+/).filter(Boolean))
+        const missingScopes = REQUIRED_FITNESS_SCOPES.filter((scope) => !grantedScopes.has(scope))
+        if (missingScopes.length > 0) {
+            hasFitnessScope = false
+            logger.warn({ missingScopes }, 'Google OAuth 未取得完整 Fitness 讀取權限')
+        }
+    }
     return {
         id: profile.sub,
         email,
         nickname: (profileNickname.length < 2 ? 'Google User' : profileNickname).slice(0, 20),
+        refreshToken,
+        hasFitnessScope,
     }
 }
 
@@ -213,6 +230,8 @@ async function loginWithGoogle({ code, redirectUri }) {
                 oauthProvider: 'GOOGLE',
                 oauthId: googleProfile.id,
                 oauthEmail: googleProfile.email,
+                encryptedRefreshToken: googleProfile.refreshToken ? encryptToken(googleProfile.refreshToken) : null,
+                needsReauth: !googleProfile.hasFitnessScope,
             })
         } catch (error) {
             if (error?.driverError?.code !== '23505') {
@@ -223,6 +242,17 @@ async function loginWithGoogle({ code, redirectUri }) {
                 throw new AppError('此 Email 已註冊，請先登入後綁定 Google 帳號', 409, 'GOOGLE_BIND_REQUIRED')
             }
         }
+    } else if (googleProfile.refreshToken) {
+        user = await userRepository.updateUser(user.id, {
+            encryptedRefreshToken: encryptToken(googleProfile.refreshToken),
+            needsReauth: !googleProfile.hasFitnessScope,
+        }) || user
+        clearHealthCache(user.id)
+    } else if (!googleProfile.hasFitnessScope) {
+        user = await userRepository.updateUser(user.id, {
+            needsReauth: true,
+        }) || user
+        clearHealthCache(user.id)
     }
 
     return createLoginResult(user)
@@ -245,14 +275,24 @@ async function bindGoogleAccount({ userId, code, redirectUri }) {
         throw new AppError('此帳號已綁定其他第三方登入帳號', 409, 'OAUTH_ACCOUNT_EXISTS')
     }
 
+    const updateFields = {
+        hasOauth: true,
+        oauthProvider: 'GOOGLE',
+        oauthId: googleProfile.id,
+        oauthEmail: googleProfile.email,
+    }
+    if (googleProfile.refreshToken) {
+        updateFields.encryptedRefreshToken = encryptToken(googleProfile.refreshToken)
+        updateFields.needsReauth = !googleProfile.hasFitnessScope
+    } else if (!googleProfile.hasFitnessScope) {
+        updateFields.needsReauth = true
+    } else if (!user.needsReauth) {
+        updateFields.needsReauth = false
+    }
+
     let updatedUser
     try {
-        updatedUser = await userRepository.updateUser(user.id, {
-            hasOauth: true,
-            oauthProvider: 'GOOGLE',
-            oauthId: googleProfile.id,
-            oauthEmail: googleProfile.email,
-        })
+        updatedUser = await userRepository.updateUser(user.id, updateFields)
     } catch (error) {
         if (error?.driverError?.code === '23505') {
             throw new AppError('此 Google 帳號已綁定其他使用者', 409, 'GOOGLE_ACCOUNT_EXISTS')
@@ -260,6 +300,7 @@ async function bindGoogleAccount({ userId, code, redirectUri }) {
         throw error
     }
 
+    clearHealthCache(user.id)
     return toPublicUser(updatedUser)
 }
 

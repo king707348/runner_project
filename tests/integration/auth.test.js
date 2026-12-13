@@ -502,6 +502,8 @@ test('POST /auth/google creates a Google user and returns the required user fiel
             oauthProvider: 'GOOGLE',
             oauthId: 'google-user-123',
             oauthEmail: 'runner@example.com',
+            encryptedRefreshToken: null,
+            needsReauth: false,
         })
         assert.equal(jwt.verify(body.data.token, 'test-google-jwt-secret').id, '2')
     })
